@@ -34,6 +34,7 @@ import os
 import subprocess
 import sys
 import zipfile
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 import numpy as np
 
@@ -115,23 +116,28 @@ SEQUENCES = {
 }
 
 
+def _gen_sequence_one(args, name):
+    s = SEQUENCES[name]
+    prompt = ". ".join(s["sentences"]) + "."
+    dur = " ".join(str(d) for d in s["durations"])
+    out = os.path.join(args.root, name)
+    cmd = [args.python, args.gen_script,
+           "--model", args.model, "--export_amass", "--overwrite",
+           "--duration", dur, "--num_samples", str(args.num_samples),
+           "--prompts", prompt, "--output", out]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    if r.returncode != 0:
+        return f"[sequence {name}] FAILED\n{r.stderr[-600:]}"
+    write_timelines(out, s, args.fps)
+    return f"[sequence {name}] generated {args.num_samples} sample(s) + timelines -> {out}"
+
+
 def generate_sequences(args, names):
-    """Generate multi-activity sequences via kimodo (one sentence + duration per
-    activity) and write the per-frame label timeline for each sample."""
-    for name in names:
-        s = SEQUENCES[name]
-        prompt = ". ".join(s["sentences"]) + "."
-        dur = " ".join(str(d) for d in s["durations"])
-        out = os.path.join(args.root, name)
-        cmd = [args.python, args.gen_script,
-               "--model", args.model, "--export_amass", "--overwrite",
-               "--multi_prompt",
-               "--num_transition_frames", "5",
-               "--duration", dur, "--num_samples", str(args.num_samples),
-               "--prompts", prompt, "--output", out]
-        print(f"\n[sequence {name}] -> {out}\n  prompt: {prompt}\n  durations: {dur}\n  {' '.join(cmd)}")
-        subprocess.run(cmd, check=True)
-        write_timelines(out, s, args.fps)
+    """Generate multi-activity sequences via kimodo, in parallel (args.jobs)."""
+    print(f"generating {len(names)} sequence(s) with {args.jobs} parallel job(s)")
+    with ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        for f in as_completed([ex.submit(_gen_sequence_one, args, n) for n in names]):
+            print(f.result(), flush=True)
 
 
 def write_timelines(out_dir, seq, fps):
@@ -278,17 +284,24 @@ def print_table(rows, root):
 # --------------------------------------------------------------------------- #
 # Generation (calls YOUR gen.py wrapper) — one activity per output subdir
 # --------------------------------------------------------------------------- #
+def _gen_activity_one(args, a):
+    prompt = args.prompt_override or ACTIVITIES[a]["prompt"]
+    out = os.path.join(args.root, a)
+    cmd = [args.python, args.gen_script,
+           "--model", args.model, "--export_amass", "--overwrite",
+           "--duration", str(args.duration),
+           "--num_samples", str(args.num_samples),
+           "--prompts", prompt, "--output", out]
+    r = subprocess.run(cmd, capture_output=True, text=True)
+    return (f"[generate {a}] FAILED\n{r.stderr[-600:]}" if r.returncode
+            else f"[generate {a}] {args.num_samples} sample(s) -> {out}")
+
+
 def generate(args, acts):
-    for a in acts:
-        prompt = args.prompt_override or ACTIVITIES[a]["prompt"]
-        out = os.path.join(args.root, a)
-        cmd = [args.python, args.gen_script,
-               "--model", args.model, "--export_amass", "--overwrite",
-               "--duration", str(args.duration),
-               "--num_samples", str(args.num_samples),
-               "--prompts", prompt, "--output", out]
-        print(f"\n[generate {a}] -> {out}\n  prompt: {prompt}\n  {' '.join(cmd)}")
-        subprocess.run(cmd, check=True)
+    print(f"generating {len(acts)} activity(ies) with {args.jobs} parallel job(s)")
+    with ThreadPoolExecutor(max_workers=args.jobs) as ex:
+        for f in as_completed([ex.submit(_gen_activity_one, args, a) for a in acts]):
+            print(f.result(), flush=True)
 
 
 # --------------------------------------------------------------------------- #
@@ -336,6 +349,8 @@ def main():
                     help="comma list of multi-activity sequences (or 'all'): "
                          + ",".join(SEQUENCES))
     ap.add_argument("--num-samples", type=int, default=16)
+    ap.add_argument("--jobs", type=int, default=int(os.environ.get("KIMODO_JOBS", "1")),
+                    help="parallel generation jobs (H100: try 4-8; each loads its own model)")
     ap.add_argument("--duration", type=float, default=6.0)
     ap.add_argument("--model", default="kimodo-smplx-rp",
                     help="MUST be SMPL-X for AMASS export")
