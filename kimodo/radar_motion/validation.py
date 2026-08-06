@@ -90,10 +90,14 @@ def _sha256_array(values: np.ndarray) -> str:
     return hashlib.sha256(np.ascontiguousarray(values).tobytes()).hexdigest()
 
 
-def _joint_angle(joints: np.ndarray, proximal: int, center: int, distal: int) -> np.ndarray:
+def _joint_angle(
+    joints: np.ndarray, proximal: int, center: int, distal: int
+) -> np.ndarray:
     first = joints[:, proximal] - joints[:, center]
     second = joints[:, distal] - joints[:, center]
-    denominator = (np.linalg.norm(first, axis=1) * np.linalg.norm(second, axis=1)).clip(1e-8)
+    denominator = (np.linalg.norm(first, axis=1) * np.linalg.norm(second, axis=1)).clip(
+        1e-8
+    )
     cosine = np.einsum("ti,ti->t", first, second) / denominator
     return np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
 
@@ -107,7 +111,12 @@ def _resample(values: np.ndarray, frames: int) -> np.ndarray:
     target = np.linspace(0.0, 1.0, frames)
     if values.ndim == 1:
         return np.interp(target, source, values)
-    return np.column_stack([np.interp(target, source, values[:, index]) for index in range(values.shape[1])])
+    return np.column_stack(
+        [
+            np.interp(target, source, values[:, index])
+            for index in range(values.shape[1])
+        ]
+    )
 
 
 def _body_coordinates(joints: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -193,11 +202,16 @@ def motion_metrics(
     body_heading = np.unwrap(np.arctan2(body_forward[:, 0], body_forward[:, 2]))
     velocity = np.linalg.norm(np.diff(joints, axis=0), axis=2) * fps
     bone_lengths = np.stack(
-        [np.linalg.norm(joints[:, child] - joints[:, parent], axis=1) for parent, child in SMPL22_BONES],
+        [
+            np.linalg.norm(joints[:, child] - joints[:, parent], axis=1)
+            for parent, child in SMPL22_BONES
+        ],
         axis=1,
     )
     mean_bone_lengths = bone_lengths.mean(axis=0)
-    bone_length_relative_drift = np.ptp(bone_lengths, axis=0) / np.maximum(mean_bone_lengths, 1e-8)
+    bone_length_relative_drift = np.ptp(bone_lengths, axis=0) / np.maximum(
+        mean_bone_lengths, 1e-8
+    )
     pelvis = joints[:, SMPL22["pelvis"]]
     horizontal_span = float(np.hypot(np.ptp(pelvis[:, 0]), np.ptp(pelvis[:, 2])))
 
@@ -225,8 +239,12 @@ def motion_metrics(
         SMPL22["right_knee"],
         SMPL22["right_ankle"],
     )
-    foot_width = np.abs(relative[:, SMPL22["left_foot"], 0] - relative[:, SMPL22["right_foot"], 0])
-    wrist_height = 0.5 * (relative[:, SMPL22["left_wrist"], 1] + relative[:, SMPL22["right_wrist"], 1])
+    foot_width = np.abs(
+        relative[:, SMPL22["left_foot"], 0] - relative[:, SMPL22["right_foot"], 0]
+    )
+    wrist_height = 0.5 * (
+        relative[:, SMPL22["left_wrist"], 1] + relative[:, SMPL22["right_wrist"], 1]
+    )
     left_wrist = relative[:, SMPL22["left_wrist"]]
     right_wrist = relative[:, SMPL22["right_wrist"]]
     left_elbow_pos = relative[:, SMPL22["left_elbow"]]
@@ -267,7 +285,9 @@ def motion_metrics(
         "median_body_height_m": float(np.median(np.ptp(joints[:, :, 1], axis=1))),
         "max_bone_length_relative_drift": float(bone_length_relative_drift.max()),
         "peak_joint_speed_mps": float(velocity.max()),
-        "speed_exceedance_fraction": float(np.mean(velocity.max(axis=1) > alias_speed_mps)),
+        "speed_exceedance_fraction": float(
+            np.mean(velocity.max(axis=1) > alias_speed_mps)
+        ),
         "mean_body_speed_mps": float(velocity.mean()),
         "mean_arm_speed_mps": float(velocity[:, 16:22].mean()),
         "mean_leg_speed_mps": float(velocity[:, 1:12].mean()),
@@ -283,7 +303,9 @@ def motion_metrics(
         "right_wrist_vertical_span_m": float(np.ptp(right_wrist[:, 1])),
         "right_wrist_forward_excursion_m": _signed_excursion(gesture_wrist[:, 2]),
         "right_wrist_lateral_excursion_m": _signed_excursion(gesture_wrist[:, 0]),
-        "right_wrist_loop_area_m2": _signed_loop_area(gesture_wrist[:, 0], gesture_wrist[:, 1]),
+        "right_wrist_loop_area_m2": _signed_loop_area(
+            gesture_wrist[:, 0], gesture_wrist[:, 1]
+        ),
         "foot_width_span_m": float(np.ptp(foot_width)),
         "wrist_height_span_m": float(np.ptp(wrist_height)),
         "foot_arm_correlation": foot_arm_correlation,
@@ -293,7 +315,9 @@ def motion_metrics(
         "right_knee_angle_span_deg": float(np.ptp(right_knee)),
         "airborne_fraction": airborne_fraction,
         "contact_foot_speed_p95_mps": contact_foot_speed_p95,
-        "dominant_motion_frequency_hz": _dominant_frequency(wrist_height + pelvis[:, 1], fps),
+        "dominant_motion_frequency_hz": _dominant_frequency(
+            wrist_height + pelvis[:, 1], fps
+        ),
     }
 
     signal = np.column_stack(
@@ -381,50 +405,85 @@ def semantic_criteria(profile: str, metrics: Mapping[str, float]) -> list[Criter
         )
     if profile in gesture_profiles:
         c += [
-            _criterion("observable_arm_motion", metrics["mean_arm_speed_mps"], ">=", 0.04),
+            _criterion(
+                "observable_arm_motion", metrics["mean_arm_speed_mps"], ">=", 0.04
+            ),
             _criterion("keeps_facing_radar", metrics["body_yaw_span_deg"], "<=", 35.0),
         ]
     else:
-        c.append(_criterion("observable_motion", metrics["mean_body_speed_mps"], ">=", 0.08))
+        c.append(
+            _criterion("observable_motion", metrics["mean_body_speed_mps"], ">=", 0.08)
+        )
     if profile == "jump":
         c += [
-            _criterion("vertical_root_motion", metrics["root_vertical_span_m"], ">=", 0.08),
+            _criterion(
+                "vertical_root_motion", metrics["root_vertical_span_m"], ">=", 0.08
+            ),
             _criterion("leg_motion", metrics["mean_leg_speed_mps"], ">=", 0.20),
             _criterion("not_jumping_jack", metrics["foot_width_span_m"], "<=", 0.28),
         ]
         if np.isfinite(metrics["airborne_fraction"]):
-            c.append(_criterion("feet_leave_ground", metrics["airborne_fraction"], ">=", 0.02))
+            c.append(
+                _criterion(
+                    "feet_leave_ground", metrics["airborne_fraction"], ">=", 0.02
+                )
+            )
     elif profile == "squat":
         c += [
             _criterion("squat_depth", metrics["root_vertical_span_m"], ">=", 0.13),
             _criterion(
                 "knee_flexion",
-                0.5 * (metrics["left_knee_angle_span_deg"] + metrics["right_knee_angle_span_deg"]),
+                0.5
+                * (
+                    metrics["left_knee_angle_span_deg"]
+                    + metrics["right_knee_angle_span_deg"]
+                ),
                 ">=",
                 35.0,
             ),
-            _criterion("feet_remain_width_stable", metrics["foot_width_span_m"], "<=", 0.22),
+            _criterion(
+                "feet_remain_width_stable", metrics["foot_width_span_m"], "<=", 0.22
+            ),
         ]
         if np.isfinite(metrics["airborne_fraction"]):
-            c.append(_criterion("feet_stay_grounded", metrics["airborne_fraction"], "<=", 0.20))
+            c.append(
+                _criterion(
+                    "feet_stay_grounded", metrics["airborne_fraction"], "<=", 0.20
+                )
+            )
     elif profile == "jack":
         c += [
-            _criterion("arms_raise_over_cycle", metrics["wrist_height_span_m"], ">=", 0.35),
-            _criterion("feet_spread_over_cycle", metrics["foot_width_span_m"], ">=", 0.22),
-            _criterion("arm_foot_coordination", metrics["foot_arm_correlation"], ">=", 0.35),
+            _criterion(
+                "arms_raise_over_cycle", metrics["wrist_height_span_m"], ">=", 0.35
+            ),
+            _criterion(
+                "feet_spread_over_cycle", metrics["foot_width_span_m"], ">=", 0.22
+            ),
+            _criterion(
+                "arm_foot_coordination", metrics["foot_arm_correlation"], ">=", 0.35
+            ),
         ]
     elif profile == "boxing":
         c += [
             _criterion("fast_arms", metrics["mean_arm_speed_mps"], ">=", 0.35),
-            _criterion("left_arm_punch_reach", metrics["left_wrist_forward_span_m"], ">=", 0.18),
-            _criterion("right_arm_punch_reach", metrics["right_wrist_forward_span_m"], ">=", 0.18),
+            _criterion(
+                "left_arm_punch_reach", metrics["left_wrist_forward_span_m"], ">=", 0.18
+            ),
+            _criterion(
+                "right_arm_punch_reach",
+                metrics["right_wrist_forward_span_m"],
+                ">=",
+                0.18,
+            ),
             _criterion("left_full_arm", metrics["left_elbow_path_m"], ">=", 0.20),
             _criterion("right_full_arm", metrics["right_elbow_path_m"], ">=", 0.20),
         ]
     elif profile in gesture_profiles:
         c += [
             _criterion("right_hand_travel", metrics["right_wrist_path_m"], ">=", 0.35),
-            _criterion("right_elbow_participates", metrics["right_elbow_path_m"], ">=", 0.15),
+            _criterion(
+                "right_elbow_participates", metrics["right_elbow_path_m"], ">=", 0.15
+            ),
         ]
         if profile == "push":
             c.append(
@@ -496,7 +555,9 @@ def semantic_criteria(profile: str, metrics: Mapping[str, float]) -> list[Criter
                     )
                 )
     elif profile == "generic_stationary":
-        c.append(_criterion("limb_observability", metrics["mean_arm_speed_mps"], ">=", 0.12))
+        c.append(
+            _criterion("limb_observability", metrics["mean_arm_speed_mps"], ">=", 0.12)
+        )
     return c
 
 
@@ -505,7 +566,10 @@ def _radar_score(metrics: Mapping[str, float]) -> float:
     observable = np.clip(metrics["mean_body_speed_mps"] / 0.45, 0.0, 1.0)
     arm = np.clip(metrics["mean_arm_speed_mps"] / 0.8, 0.0, 1.0)
     alias_balance = np.clip(1.0 - metrics["speed_exceedance_fraction"] / 0.8, 0.0, 1.0)
-    return float(100.0 * (0.38 * stationary + 0.27 * observable + 0.20 * arm + 0.15 * alias_balance))
+    return float(
+        100.0
+        * (0.38 * stationary + 0.27 * observable + 0.20 * arm + 0.15 * alias_balance)
+    )
 
 
 def _load_motion(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
@@ -513,7 +577,11 @@ def _load_motion(path: Path) -> tuple[np.ndarray, np.ndarray | None]:
         if "posed_joints" not in archive.files:
             raise ValueError(f"{path} has no posed_joints")
         joints = np.asarray(archive["posed_joints"], dtype=np.float64)
-        contacts = np.asarray(archive["foot_contacts"]) if "foot_contacts" in archive.files else None
+        contacts = (
+            np.asarray(archive["foot_contacts"])
+            if "foot_contacts" in archive.files
+            else None
+        )
     return joints, contacts
 
 
@@ -529,11 +597,17 @@ def discover_motion_records(root: Path) -> list[MotionRecord]:
             if not path.is_file():
                 raise FileNotFoundError(f"manifest motion is missing: {path}")
             amass_relative = metadata.get("amass_npz")
-            amass = root / amass_relative if amass_relative else path.with_name(f"{path.stem}_amass.npz")
+            amass = (
+                root / amass_relative
+                if amass_relative
+                else path.with_name(f"{path.stem}_amass.npz")
+            )
             spec = MOTION_CATALOG.get(path.parent.name)
             validation_profile = metadata.get("validation_profile")
             if not validation_profile:
-                validation_profile = spec.validation_profile if spec else "generic_stationary"
+                validation_profile = (
+                    spec.validation_profile if spec else "generic_stationary"
+                )
             records.append(
                 MotionRecord(
                     motion_id=path.stem,
@@ -559,7 +633,9 @@ def discover_motion_records(root: Path) -> list[MotionRecord]:
                 npz_path=path,
                 amass_path=amass if amass.is_file() else None,
                 prompt=None,
-                validation_profile=(spec.validation_profile if spec else "generic_stationary"),
+                validation_profile=(
+                    spec.validation_profile if spec else "generic_stationary"
+                ),
             )
         )
     return records
@@ -582,7 +658,9 @@ def audit_record(
     )
     criteria = semantic_criteria(record.validation_profile, metrics)
     required = [criterion for criterion in criteria if criterion.required]
-    semantic_score = 100.0 * sum(item.passed for item in required) / max(len(required), 1)
+    semantic_score = (
+        100.0 * sum(item.passed for item in required) / max(len(required), 1)
+    )
     radar_score = _radar_score(metrics)
     failures = [item.name for item in required if not item.passed]
     warnings = [item.name for item in criteria if not item.required and not item.passed]
@@ -597,7 +675,10 @@ def audit_record(
     else:
         status = "pass"
     quality_score = 0.65 * semantic_score + 0.35 * radar_score
-    serializable_metrics = {name: (float(value) if np.isfinite(value) else None) for name, value in metrics.items()}
+    serializable_metrics = {
+        name: (float(value) if np.isfinite(value) else None)
+        for name, value in metrics.items()
+    }
     result = {
         "motion_id": record.motion_id,
         "motion_key": record.motion_key,
@@ -612,7 +693,11 @@ def audit_record(
         "metrics": serializable_metrics,
         "prompt": record.prompt,
         "npz": str(record.npz_path.relative_to(root)),
-        "amass": (None if record.amass_path is None else str(record.amass_path.relative_to(root))),
+        "amass": (
+            None
+            if record.amass_path is None
+            else str(record.amass_path.relative_to(root))
+        ),
         "posed_joints_sha256": _sha256_array(joints),
     }
     return result, signal
@@ -637,7 +722,11 @@ def shift_invariant_similarity(
     second = second[:, retained]
     first = (first - first.mean(axis=0)) / scale[retained]
     second = (second - second.mean(axis=0)) / scale[retained]
-    shifts = range(-int(frames * max_shift_fraction), int(frames * max_shift_fraction) + 1) if periodic else (0,)
+    shifts = (
+        range(-int(frames * max_shift_fraction), int(frames * max_shift_fraction) + 1)
+        if periodic
+        else (0,)
+    )
     best = -1.0
     for shift in shifts:
         shifted = np.roll(second, shift, axis=0)
@@ -671,18 +760,29 @@ def rank_diverse_records(
         )
         key = tuple(sorted((first["motion_id"], second["motion_id"])))
         similarity[key] = value
-        pairwise.append({"first": key[0], "second": key[1], "similarity": value, "distance": 1.0 - value})
+        pairwise.append(
+            {
+                "first": key[0],
+                "second": key[1],
+                "similarity": value,
+                "distance": 1.0 - value,
+            }
+        )
 
     eligible = [row for row in rows if row["status"] != "fail"]
     if not eligible:
+        for row in rows:
+            row["selected"] = False
         return [], sorted(pairwise, key=lambda item: item["similarity"], reverse=True)
+
     selected = [max(eligible, key=lambda row: row["quality_score"])]
     remaining = [row for row in eligible if row is not selected[0]]
     while remaining and len(selected) < select_count:
 
         def selection_score(row: dict) -> float:
             minimum_distance = min(
-                1.0 - similarity[tuple(sorted((row["motion_id"], chosen["motion_id"])))] for chosen in selected
+                1.0 - similarity[tuple(sorted((row["motion_id"], chosen["motion_id"])))]
+                for chosen in selected
             )
             return 0.75 * minimum_distance + 0.25 * row["quality_score"] / 100.0
 
@@ -737,11 +837,13 @@ def audit_motion_bank(
     for key, entries in sorted(by_key.items()):
         rows = [entry[0] for entry in entries]
         signals = {entry[0]["motion_id"]: entry[1] for entry in entries}
-        selected, pairwise = rank_diverse_records(rows, signals, select_count=select_per_class)
+        selected, pairwise = rank_diverse_records(
+            rows, signals, select_count=select_per_class
+        )
         rows.sort(
             key=lambda row: (
                 {"pass": 0, "review": 1, "fail": 2}[row["status"]],
-                0 if row["selected"] else 1,
+                0 if row.get("selected", False) else 1,
                 -row["quality_score"],
                 row["motion_id"],
             )
@@ -749,7 +851,8 @@ def audit_motion_bank(
         activities[key] = {
             "count": len(rows),
             "status_counts": {
-                status: sum(row["status"] == status for row in rows) for status in ("pass", "review", "fail")
+                status: sum(row["status"] == status for row in rows)
+                for status in ("pass", "review", "fail")
             },
             "selected_motion_ids": [row["motion_id"] for row in selected],
             "records": rows,
@@ -776,7 +879,9 @@ def audit_motion_bank(
 
 def write_audit(report: Mapping, output: Path) -> None:
     output.parent.mkdir(parents=True, exist_ok=True)
-    output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+    output.write_text(
+        json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
     csv_path = output.with_suffix(".csv")
     with csv_path.open("w", newline="", encoding="utf-8") as handle:
         fieldnames = [
@@ -819,9 +924,15 @@ def write_audit(report: Mapping, output: Path) -> None:
                         "root_vertical_span_m": metrics["root_vertical_span_m"],
                         "mean_arm_speed_mps": metrics["mean_arm_speed_mps"],
                         "peak_joint_speed_mps": metrics["peak_joint_speed_mps"],
-                        "speed_exceedance_fraction": metrics["speed_exceedance_fraction"],
-                        "max_bone_length_relative_drift": metrics["max_bone_length_relative_drift"],
-                        "contact_foot_speed_p95_mps": metrics["contact_foot_speed_p95_mps"],
+                        "speed_exceedance_fraction": metrics[
+                            "speed_exceedance_fraction"
+                        ],
+                        "max_bone_length_relative_drift": metrics[
+                            "max_bone_length_relative_drift"
+                        ],
+                        "contact_foot_speed_p95_mps": metrics[
+                            "contact_foot_speed_p95_mps"
+                        ],
                         "failures": ";".join(row["failures"]),
                         "warnings": ";".join(row["warnings"]),
                         "npz": row["npz"],
@@ -854,7 +965,9 @@ def legacy_screen(root: str | Path, fps: float = DEFAULT_FPS) -> list[dict]:
                     "mean_speed": metrics["mean_body_speed_mps"],
                     "limb_speed": metrics["mean_arm_speed_mps"],
                     "npz": str(root_path / row["npz"]),
-                    "amass": (None if row["amass"] is None else str(root_path / row["amass"])),
+                    "amass": (
+                        None if row["amass"] is None else str(root_path / row["amass"])
+                    ),
                     "activity": key,
                     "prompt": row["prompt"] or "?",
                     "PASS": row["status"] != "fail",
