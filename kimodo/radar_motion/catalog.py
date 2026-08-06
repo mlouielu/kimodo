@@ -119,10 +119,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="t_shape_pose",
         prompts=(
-            "A person faces forward with the feet planted, raises both arms straight sideways to shoulder height to form a T shape, and holds the pose steadily.",
-            "A standing person extends the left and right arms horizontally in opposite sideways directions with straight elbows, forming a clear T pose and holding it.",
-            "A person remains in one spot facing forward and holds both arms level with the shoulders, one toward each side, with only slight natural body sway.",
-            "A person stands upright and holds a wide symmetric arms-out posture, both arms horizontal and the palms facing down.",
+            "A person stands in place and raises both arms straight out to the sides at shoulder height, forming a T."
         ),
         convention="symmetric class; a left/right sign error in the constraints is invisible here, so validate on the single-arm classes first",
     ),
@@ -134,10 +131,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="left_arm_horizontal_pose",
         prompts=(
-            "A person faces forward and holds the anatomical left arm straight sideways at shoulder height while the right arm remains relaxed beside the body.",
-            "A standing person extends only the left arm horizontally to the left with a straight elbow, keeping the right hand down near the thigh.",
-            "A person stays in one spot and holds the left arm level with the shoulder toward the side while the other arm remains lowered.",
-            "A person stands still with the left arm raised sideways to horizontal and held there without lowering, the torso upright and facing forward.",
+            "A person stands in place and extends their left arm straight out to the side at shoulder height, holding it steady."
         ),
         convention="left is the performing person's anatomical left",
     ),
@@ -149,10 +143,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="right_arm_horizontal_pose",
         prompts=(
-            "A person faces forward and holds the anatomical right arm straight sideways at shoulder height while the left arm remains relaxed beside the body.",
-            "A standing person extends only the right arm horizontally to the right with a straight elbow, keeping the left hand down near the thigh.",
-            "A person stays in one spot and holds the right arm level with the shoulder toward the side while the other arm remains lowered.",
-            "A person stands still with the right arm raised sideways to horizontal and held there without lowering, the torso upright and facing forward.",
+            "A person stands in place and extends their right arm straight out to the side at shoulder height, holding it steady."
         ),
         convention="right is the performing person's anatomical right",
     ),
@@ -164,9 +155,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="both_arms_front_pose",
         prompts=(
-            "A person faces forward with the feet planted and holds a large box in front of the chest with both hands, keeping both arms extended forward and still.",
             "A standing person extends both arms in front of the chest with straight elbows and the hands at shoulder height, then holds the pose steadily.",
-            "A person remains centered and holds both arms parallel and horizontal straight ahead of the chest, with the torso facing front and the feet still.",
             "A person stands in one spot and pushes both open palms away from the chest until the arms are straight ahead, holding the extended reach.",
         ),
         convention=(
