@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Literal
 
-MotionKind = Literal["activity", "di_gesture", "corpus"]
+MotionKind = Literal["activity", "pose", "di_gesture", "corpus"]
 
 
 @dataclass(frozen=True)
@@ -90,6 +90,88 @@ ACTIVITY_CATALOG: dict[str, MotionSpec] = {
             "A person remains centered with feet fixed and completes several deep squat-and-stand cycles, with the torso upright and no jumping.",
             "A person slowly bends both knees and lowers the pelvis into a squat, then rises to standing, repeating the motion without stepping.",
             "A person performs controlled parallel squats on the spot, clearly alternating between an upright stance and a low seated posture while both feet remain on the floor.",
+        ),
+    ),
+}
+
+
+POSE_CATALOG: dict[str, MotionSpec] = {
+    "stand_still": MotionSpec(
+        key="stand_still",
+        display_name="Standing still",
+        kind="pose",
+        duration_seconds=6.0,
+        periodic=False,
+        validation_profile="stand_still_pose",
+        prompts=(
+            "A person faces forward and stands naturally in one spot with both arms relaxed beside the body, with only subtle natural body sway.",
+            "A person remains upright facing forward with the feet planted and the arms resting at the sides, holding a neutral standing pose without walking or gesturing.",
+            "A person stands still facing forward, keeping both hands beside the thighs and making only small natural balance movements.",
+            "A person holds a quiet neutral stance with the shoulders level, the arms low, and the feet in their starting positions.",
+        ),
+        convention="baseline null class; both hands stay below chest height throughout",
+    ),
+    "t_shape": MotionSpec(
+        key="t_shape",
+        display_name="T-shape",
+        kind="pose",
+        duration_seconds=6.0,
+        periodic=False,
+        validation_profile="t_shape_pose",
+        prompts=(
+            "A person faces forward with the feet planted, raises both arms straight sideways to shoulder height to form a T shape, and holds the pose steadily.",
+            "A standing person extends the left and right arms horizontally in opposite sideways directions with straight elbows, forming a clear T pose and holding it.",
+            "A person remains in one spot facing forward and holds both arms level with the shoulders, one toward each side, with only slight natural body sway.",
+            "A person stands upright and holds a wide symmetric arms-out posture, both arms horizontal and the palms facing down.",
+        ),
+        convention="symmetric class; a left/right sign error in the constraints is invisible here, so validate on the single-arm classes first",
+    ),
+    "left_arm_horizontal": MotionSpec(
+        key="left_arm_horizontal",
+        display_name="Left arm horizontal",
+        kind="pose",
+        duration_seconds=6.0,
+        periodic=False,
+        validation_profile="left_arm_horizontal_pose",
+        prompts=(
+            "A person faces forward and holds the anatomical left arm straight sideways at shoulder height while the right arm remains relaxed beside the body.",
+            "A standing person extends only the left arm horizontally to the left with a straight elbow, keeping the right hand down near the thigh.",
+            "A person stays in one spot and holds the left arm level with the shoulder toward the side while the other arm remains lowered.",
+            "A person stands still with the left arm raised sideways to horizontal and held there without lowering, the torso upright and facing forward.",
+        ),
+        convention="left is the performing person's anatomical left",
+    ),
+    "right_arm_horizontal": MotionSpec(
+        key="right_arm_horizontal",
+        display_name="Right arm horizontal",
+        kind="pose",
+        duration_seconds=6.0,
+        periodic=False,
+        validation_profile="right_arm_horizontal_pose",
+        prompts=(
+            "A person faces forward and holds the anatomical right arm straight sideways at shoulder height while the left arm remains relaxed beside the body.",
+            "A standing person extends only the right arm horizontally to the right with a straight elbow, keeping the left hand down near the thigh.",
+            "A person stays in one spot and holds the right arm level with the shoulder toward the side while the other arm remains lowered.",
+            "A person stands still with the right arm raised sideways to horizontal and held there without lowering, the torso upright and facing forward.",
+        ),
+        convention="right is the performing person's anatomical right",
+    ),
+    "both_arm_front": MotionSpec(
+        key="both_arm_front",
+        display_name="Both arms forward",
+        kind="pose",
+        duration_seconds=6.0,
+        periodic=False,
+        validation_profile="both_arms_front_pose",
+        prompts=(
+            "A person faces forward with the feet planted and holds a large box in front of the chest with both hands, keeping both arms extended forward and still.",
+            "A standing person extends both arms in front of the chest with straight elbows and the hands at shoulder height, then holds the pose steadily.",
+            "A person remains centered and holds both arms parallel and horizontal straight ahead of the chest, with the torso facing front and the feet still.",
+            "A person stands in one spot and pushes both open palms away from the chest until the arms are straight ahead, holding the extended reach.",
+        ),
+        convention=(
+            "forward is straight ahead of the person's chest; this class collapses toward "
+            "the T-shape or a V under text guidance alone and should be constraint-driven"
         ),
     ),
 }
@@ -178,7 +260,11 @@ DI_GESTURES: dict[str, MotionSpec] = {
 
 
 DI_GESTURE_CODES = tuple(DI_GESTURES)
-MOTION_CATALOG: dict[str, MotionSpec] = {**ACTIVITY_CATALOG, **DI_GESTURES}
+MOTION_CATALOG: dict[str, MotionSpec] = {
+    **ACTIVITY_CATALOG,
+    **POSE_CATALOG,
+    **DI_GESTURES,
+}
 
 
 def normalize_motion_key(value: str) -> str:
@@ -218,13 +304,17 @@ def resolve_motion_specs(values: list[str]) -> list[MotionSpec]:
             keys = list(MOTION_CATALOG)
         elif value in {"activities", "all-activities"}:
             keys = list(ACTIVITY_CATALOG)
+        elif value in {"poses", "drai-poses", "drai_poses"}:
+            keys = list(POSE_CATALOG)
         elif value in {"gestures", "di-gestures", "all-gestures"}:
             keys = list(DI_GESTURES)
         else:
             keys = [normalize_motion_key(value)]
         for key in keys:
             if key not in MOTION_CATALOG:
-                raise ValueError(f"unknown motion {value!r}; choose from {', '.join(MOTION_CATALOG)}")
+                raise ValueError(
+                    f"unknown motion {value!r}; choose from {', '.join(MOTION_CATALOG)}"
+                )
             if key not in seen:
                 resolved.append(MOTION_CATALOG[key])
                 seen.add(key)
