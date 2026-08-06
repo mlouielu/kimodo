@@ -119,7 +119,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="t_shape_pose",
         prompts=(
-            "A person stands in place and raises both arms straight out to the sides at shoulder height, forming a T."
+            "A person stands in place and raises both arms straight out to the sides at shoulder height, forming a T.",
         ),
         convention="symmetric class; a left/right sign error in the constraints is invisible here, so validate on the single-arm classes first",
     ),
@@ -131,7 +131,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="left_arm_horizontal_pose",
         prompts=(
-            "A person stands in place and extends their left arm straight out to the side at shoulder height, holding it steady."
+            "A person stands in place and extends their left arm straight out to the side at shoulder height, holding it steady.",
         ),
         convention="left is the performing person's anatomical left",
     ),
@@ -143,7 +143,7 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         periodic=False,
         validation_profile="right_arm_horizontal_pose",
         prompts=(
-            "A person stands in place and extends their right arm straight out to the side at shoulder height, holding it steady."
+            "A person stands in place and extends their right arm straight out to the side at shoulder height, holding it steady.",
         ),
         convention="right is the performing person's anatomical right",
     ),
