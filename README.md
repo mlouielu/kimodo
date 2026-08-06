@@ -11,6 +11,10 @@ Kimodo is a **ki**nematic **mo**tion **d**iffusi**o**n model trained on a large-
 
 This repository provides:
 - **Inference**: code and CLI to generate motions on both human and robot skeletons
+- **Radar Motion Corpus**: `kimodo_radar` ranks stationary activities, generates
+  gym and DI-Gesture SMPL-X motions, audits correctness/diversity, renders QA
+  videos, and exports mesh sequences. See the
+  [radar motion guide](docs/source/user_guide/radar_motion.md).
 - **Interactive Demo**: easily author motions with a timeline interface of text prompts and kinematic controls
 - **Benchmark**: [test cases](https://huggingface.co/datasets/nvidia/Kimodo-Motion-Gen-Benchmark) and evaluation code built on the [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) dataset to evaluate motion generation models based on text and constraint-following abilities
 - **Annotations**: fine-grained temporal text descriptions created for the Kimodo project are included in the [BONES-SEED](https://huggingface.co/datasets/bones-studio/seed) dataset. For more information on these labels, see our separate [Hugging Face repo](https://huggingface.co/datasets/nvidia/SEED-Timeline-Annotations).

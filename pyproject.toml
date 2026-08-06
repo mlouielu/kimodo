@@ -36,12 +36,16 @@ dependencies = [
 demo = [
   "viser @ git+https://github.com/nv-tlabs/kimodo-viser.git",
 ]
+radar = [
+  "smplx>=0.1.28",
+]
 soma = [
   "py-soma-x @ git+https://github.com/NVlabs/SOMA-X.git"
 ]
 all = [
   "viser @ git+https://github.com/nv-tlabs/kimodo-viser.git",
-  "py-soma-x @ git+https://github.com/NVlabs/SOMA-X.git"
+  "py-soma-x @ git+https://github.com/NVlabs/SOMA-X.git",
+  "smplx>=0.1.28",
 ]
 
 [project.scripts]
@@ -49,6 +53,7 @@ kimodo_gen = "kimodo.scripts.generate:main"
 kimodo_demo = "kimodo.demo:main"
 kimodo_textencoder = "kimodo.scripts.run_text_encoder_server:main"
 kimodo_convert = "kimodo.scripts.motion_convert:main"
+kimodo_radar = "kimodo.radar_motion.cli:main"
 
 [tool.setuptools]
 include-package-data = true
@@ -61,8 +66,10 @@ kimodo = ["assets/**/*"]
 max-line-length = 120
 
 [tool.ruff]
-extend-select = ["I001"]  # Enable import sorting
 line-length = 120
+
+[tool.ruff.lint]
+extend-select = ["I001"]  # Enable import sorting
 
 [tool.ruff.lint.isort]
 known-first-party = ["kimodo"]

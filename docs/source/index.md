@@ -40,6 +40,7 @@ Kimodo is a **ki**nematic **mo**tion **d**iffusi**o**n model trained on a large-
 - [Installation](getting_started/installation.md)
 - [Quick Start](getting_started/quick_start.md)
 - [Command Line Interface](user_guide/cli.md)
+- [Radar Motion Corpus](user_guide/radar_motion.md)
 - [Interactive Demo](interactive_demo/index.md)
 - [Project Structure](project_structure.md)
 
@@ -59,6 +60,7 @@ getting_started/quick_start
 
 interactive_demo/index
 user_guide/cli
+user_guide/radar_motion
 user_guide/constraints
 user_guide/output_formats
 user_guide/motion_convert
