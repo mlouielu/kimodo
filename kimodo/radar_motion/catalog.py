@@ -156,7 +156,6 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         validation_profile="both_arms_front_pose",
         prompts=(
             "A standing person extends both arms in front of the chest with straight elbows and the hands at shoulder height, then holds the pose steadily.",
-            "A person stands in one spot and pushes both open palms away from the chest until the arms are straight ahead, holding the extended reach.",
         ),
         convention=(
             "forward is straight ahead of the person's chest; this class collapses toward "
