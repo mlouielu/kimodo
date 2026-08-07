@@ -22,7 +22,9 @@ Examples:
       --prompts "a person walks forward. the person turns around. the person sits down" \
       --duration "3 2 4" --num_samples 3 --num_transition_frames 5 --output gen
 
-  # timelines from a file (one per line; segments by '.', durations after '|')
+  # timelines from a file (one per line; segments by '.', durations after '|',
+  # optional per-line constraints JSON after a second '|', resolved relative
+  # to the prompt file)
   python generate_from_prompts.py --multi_prompt --prompt_file timelines.txt --output gen
 """
 
@@ -118,20 +120,30 @@ def _add_batch_dim(single: dict[str, Any]) -> dict[str, Any]:
 
 
 def parse_lines(args):
-    """Return list of (prompt_string, duration_string). Duration falls back to --duration."""
-    items: list[tuple[str, str]] = []
+    """Return list of (prompt_string, duration_string, constraints_path | None).
+
+    Line format: ``prompt [| durations [| constraints.json]]``. Duration falls
+    back to --duration; a relative constraints path is resolved against the
+    prompt file's directory.
+    """
+    items: list[tuple[str, str, str | None]] = []
     if args.prompt_file:
+        base = Path(args.prompt_file).resolve().parent
         for line in Path(args.prompt_file).read_text().splitlines():
             line = line.strip()
             if not line or line.startswith("#"):
                 continue
-            if "|" in line:
-                prompt, dur = line.rsplit("|", 1)
-                items.append((prompt.strip(), dur.strip()))
-            else:
-                items.append((line, args.duration))
+            parts = [part.strip() for part in line.split("|")]
+            if len(parts) > 3:
+                raise SystemExit(f"too many '|' fields in prompt line: {line!r}")
+            prompt = parts[0]
+            dur = parts[1] if len(parts) > 1 and parts[1] else args.duration
+            cpath = parts[2] if len(parts) > 2 and parts[2] else None
+            if cpath and not os.path.isabs(cpath):
+                cpath = str(base / cpath)
+            items.append((prompt, dur, cpath))
     else:
-        items = [(t, args.duration) for t in args.prompts]
+        items = [(t, args.duration, None) for t in args.prompts]
     return items
 
 
@@ -237,6 +249,19 @@ def main():
         constraints_sha = sha256_file(args.constraints_file)
     cfile_base = os.path.basename(args.constraints_file) if args.constraints_file else None
 
+    # Per-line constraints (third '|' field) override the shared file.
+    line_constraint_cache: dict[str, tuple[list, str]] = {}
+
+    def line_constraints(cpath):
+        """Return (constraint_lst, file_base, sha) for a line; falls back to the shared file."""
+        if cpath is None:
+            return (shared_constraint if shared_constraint is not None else []), cfile_base, constraints_sha
+        if cpath not in line_constraint_cache:
+            loaded = load_constraints_lst(cpath, model.skeleton, device=torch.device(device))
+            line_constraint_cache[cpath] = (loaded, sha256_file(cpath))
+        loaded, sha = line_constraint_cache[cpath]
+        return loaded, os.path.basename(cpath), sha
+
     lines = parse_lines(args)
     out_root = Path(args.output).resolve()
     out_root.mkdir(parents=True, exist_ok=True)
@@ -261,7 +286,9 @@ def main():
         },
         "model": {"requested": args.model, "resolved": resolved_name, "fps": fps},
         "environment": collect_env(device, args.deterministic),
-        "prompts": [{"prompt": p, "duration": d} for (p, d) in lines],
+        "prompts": [
+            {"prompt": p, "duration": d, "constraints_file": c} for (p, d, c) in lines
+        ],
         "reproducibility_note": (
             "Whole-run repro: re-run `command` with identical config + hardware "
             "(use --deterministic). Per-motion repro via kimodo_gen --input_folder "
@@ -275,12 +302,14 @@ def main():
 
     if args.multi_prompt:
         # ---- timeline mode: one model call per prompt, num_samples variations ----
-        for i, (prompt, dur) in enumerate(tqdm(lines, desc="timelines")):
+        for i, (prompt, dur, cpath) in enumerate(tqdm(lines, desc="timelines")):
             texts, seg_frames = segments_from_spec(prompt, dur, fps)
             tl_seed = args.seed + i
             seed_everything(tl_seed)
             # multi_prompt: constraint_lst is a flat list (or []), NOT per-sample.
-            constraint_lst = shared_constraint if shared_constraint is not None else []
+            # Frame indices are global timeline frames; the model crops them
+            # per segment.
+            constraint_lst, line_cfile, line_csha = line_constraints(cpath)
             output = model(
                 texts,
                 seg_frames,
@@ -314,8 +343,8 @@ def main():
                     "sample_index": b,
                     "seed_base": args.seed,
                     "timeline_seed": tl_seed,
-                    "constraints_file": cfile_base,
-                    "constraints_sha256": constraints_sha,
+                    "constraints_file": line_cfile,
+                    "constraints_sha256": line_csha,
                     "cfg": "model_default",
                 }
                 repro = None
@@ -328,15 +357,15 @@ def main():
                         "diffusion_steps": args.diffusion_steps,
                     }
                 save_one(single, name, out_root, amass_converter, entry, manifest,
-                         repro_meta=repro, constraints_file=args.constraints_file)
+                         repro_meta=repro, constraints_file=cpath or args.constraints_file)
     else:
         # ---- default mode: independent clips, GPU-batched ----
-        jobs = []  # (name, text, dur_float)
-        for i, (prompt, dur) in enumerate(lines):
+        jobs = []  # (name, text, dur_float, constraints_path)
+        for i, (prompt, dur, cpath) in enumerate(lines):
             d = float(str(dur).split()[0])  # single value in this mode
             for s in range(args.num_samples):
                 name = f"{i:04d}_{s:02d}" if args.num_samples > 1 else f"{i:04d}"
-                jobs.append((name, prompt, d))
+                jobs.append((name, prompt, d, cpath))
 
         for start in tqdm(range(0, len(jobs), args.batch_size), desc="batches"):
             batch = jobs[start: start + args.batch_size]
@@ -349,9 +378,8 @@ def main():
             num_frames = [int(j[2] * fps) for j in batch]
             batch_seed = args.seed + start
             seed_everything(batch_seed)
-            constraint_lst = [
-                (shared_constraint if shared_constraint is not None else []) for _ in texts
-            ]
+            batch_constraints = [line_constraints(j[3]) for j in batch]
+            constraint_lst = [loaded for loaded, _, _ in batch_constraints]
             output = model(
                 texts, num_frames,
                 constraint_lst=constraint_lst,
@@ -380,8 +408,8 @@ def main():
                     "batch_size": args.batch_size,
                     "batch_start": start,
                     "index_in_batch": b,
-                    "constraints_file": cfile_base,
-                    "constraints_sha256": constraints_sha,
+                    "constraints_file": batch_constraints[b][1],
+                    "constraints_sha256": batch_constraints[b][2],
                     "cfg": "model_default",
                 }
                 repro = None
@@ -394,7 +422,7 @@ def main():
                         "diffusion_steps": args.diffusion_steps,
                     }
                 save_one(single, names[b], out_root, amass_converter, entry, manifest,
-                         repro_meta=repro, constraints_file=args.constraints_file)
+                         repro_meta=repro, constraints_file=batch[b][3] or args.constraints_file)
 
     (out_root / "manifest.json").write_text(json.dumps(manifest, indent=2))
     print(f"Done. Wrote {len(manifest)} motion(s) + manifest.json + run_info.json to {out_root}.")

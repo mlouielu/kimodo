@@ -21,6 +21,7 @@ from typing import Iterable, Mapping
 
 from .catalog import MotionSpec
 from .corpus import RankedPrompt
+from .pose_constraints import build_hold_constraints
 
 
 @dataclass(frozen=True)
@@ -143,8 +144,19 @@ def _duration_field(prompt: GenerationPrompt) -> str:
     return f"{prompt.duration_seconds:g}"
 
 
-def _write_prompt_file(prompts: Iterable[GenerationPrompt], path: Path) -> None:
-    lines = [f"{prompt.prompt} | {_duration_field(prompt)}" for prompt in prompts]
+def _write_prompt_file(
+    prompts: Iterable[GenerationPrompt],
+    path: Path,
+    constraints_by_key: Mapping[str, str] | None = None,
+) -> None:
+    lines = []
+    for prompt in prompts:
+        line = f"{prompt.prompt} | {_duration_field(prompt)}"
+        relative = (constraints_by_key or {}).get(prompt.motion_key)
+        if relative:
+            # Resolved by the backend relative to this prompt file's directory.
+            line += f" | {relative}"
+        lines.append(line)
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -307,6 +319,7 @@ def run_generation(
     python: str = sys.executable,
     backend: Path | None = None,
     dry_run: bool = False,
+    pose_constraints: bool = True,
 ) -> dict:
     """Execute a plan and return the organized global manifest."""
 
@@ -324,6 +337,26 @@ def run_generation(
     if timelines:
         groups.append(("timeline", timelines, output_root / "generation_timelines.txt", True))
 
+    # Hold keyframe constraints keep segmented poses on target (arms level,
+    # elbows straight) where text guidance alone drifts.
+    constraint_payloads: dict[str, list[dict]] = {}
+    constraint_relpaths: dict[str, str] = {}
+    if pose_constraints:
+        for prompt in timelines:
+            if prompt.motion_key in constraint_payloads:
+                continue
+            payload = build_hold_constraints(
+                prompt.validation_profile,
+                prompt.segment_durations,
+                prompt.hold_segment,
+            )
+            if payload is None:
+                continue
+            constraint_payloads[prompt.motion_key] = payload
+            constraint_relpaths[prompt.motion_key] = (
+                f"constraints/{_safe_key(prompt.motion_key)}.json"
+            )
+
     commands = [
         {
             "group": group,
@@ -339,14 +372,29 @@ def run_generation(
         for group, _, prompt_file, multi_prompt in groups
     ]
     if dry_run:
-        return {"dry_run": True, "commands": commands, "expected": plan.to_dict()}
+        return {
+            "dry_run": True,
+            "commands": commands,
+            "pose_constraint_files": constraint_relpaths,
+            "expected": plan.to_dict(),
+        }
 
     if output_root.exists() and (not output_root.is_dir() or any(output_root.iterdir())):
         raise FileExistsError(f"generation output must be a new or empty directory: {output_root}")
     output_root.mkdir(parents=True, exist_ok=True)
     plan_path.write_text(json.dumps(plan.to_dict(), indent=2) + "\n")
-    for _, prompts, prompt_file, _ in groups:
-        _write_prompt_file(prompts, prompt_file)
+    for key, relative in constraint_relpaths.items():
+        constraint_path = output_root / relative
+        constraint_path.parent.mkdir(parents=True, exist_ok=True)
+        constraint_path.write_text(
+            json.dumps(constraint_payloads[key], indent=2) + "\n", encoding="utf-8"
+        )
+    for group, prompts, prompt_file, multi_prompt in groups:
+        _write_prompt_file(
+            prompts,
+            prompt_file,
+            constraints_by_key=constraint_relpaths if multi_prompt else None,
+        )
     (output_root / "generation_command.json").write_text(json.dumps({"commands": commands}, indent=2) + "\n")
 
     for command in commands:

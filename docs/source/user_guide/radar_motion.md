@@ -130,6 +130,18 @@ it out with `--trim hold`. Because text boundaries are nominal rather than
 enforced, the audit still verifies quiescence and wrist placement instead of
 trusting the timeline blindly.
 
+Text guidance alone drifts on these classes—held arms creep above shoulder
+height (a V instead of a T) and forward holds bend at the elbow—so generation
+also authors automatic **hold keyframe constraints** (one `end-effector`
+constraints JSON per class under `constraints/`, referenced from the timeline
+prompt file). They pin both wrists, the hip height, the root position, and the
+heading every 0.5 s across the margin-trimmed hold, exploiting the fact that
+the smplx22 rest pose is a T-pose: the T-shape target is the identity, the
+forward hold is a ±90° shoulder rotation (which geometrically forces a locked
+elbow at full reach), and a hanging arm is a ±75° shoulder drop. The raise and
+lower segments stay unconstrained so the transitions remain natural. Disable
+with `--no-pose-constraints` to measure how far the text alone gets.
+
 Generation loads the Kimodo model once per backend mode: plain prompts run as
 one GPU-batched invocation and segmented pose timelines run as a second
 `--multi_prompt` invocation. Every run writes the exact prompts, durations,
@@ -222,6 +234,8 @@ run/
   generation_prompts.txt
   generation_timelines.txt
   generation_command.json
+  constraints/
+    t_shape.json
   manifest.json
   boxing/
     boxing__p00__s00.npz

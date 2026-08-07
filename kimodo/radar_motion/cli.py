@@ -100,6 +100,11 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument("--backend", type=Path)
     generate.add_argument("--dry-run", action="store_true")
     generate.add_argument(
+        "--no-pose-constraints",
+        action="store_true",
+        help="disable the automatic hold keyframe constraints for segmented pose classes",
+    )
+    generate.add_argument(
         "--ranked-corpus",
         type=Path,
         help="optional rank-corpus JSON whose top prompts should also be generated",
@@ -224,6 +229,7 @@ def main(argv: list[str] | None = None) -> None:
             python=args.python,
             backend=args.backend,
             dry_run=args.dry_run,
+            pose_constraints=not args.no_pose_constraints,
         )
         if args.dry_run:
             print(json.dumps(result, indent=2))

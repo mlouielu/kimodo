@@ -53,6 +53,9 @@ class GenerationTest(unittest.TestCase):
             self.assertEqual(set(by_group), {"batched", "timeline"})
             self.assertNotIn("--multi_prompt", by_group["batched"])
             self.assertIn("--multi_prompt", by_group["timeline"])
+            self.assertEqual(
+                result["pose_constraint_files"], {"t_shape": "constraints/t_shape.json"}
+            )
 
     def test_generation_refuses_to_mix_with_an_existing_run(self) -> None:
         plan = build_generation_plan(
@@ -111,7 +114,12 @@ class GenerationTest(unittest.TestCase):
                     manifest = {}
                     lines = []
                     for line in Path(args.prompt_file).read_text().splitlines():
-                        prompt, durations = line.rsplit(" | ", 1)
+                        parts = line.split(" | ")
+                        prompt, durations = parts[0], parts[1]
+                        constraints = parts[2] if len(parts) > 2 else None
+                        if constraints is not None:
+                            base = Path(args.prompt_file).resolve().parent
+                            assert (base / constraints).is_file(), constraints
                         lines.append((prompt, durations))
                     for prompt_index, (prompt, durations) in enumerate(lines):
                         for sample_index in range(args.num_samples):
@@ -148,6 +156,9 @@ class GenerationTest(unittest.TestCase):
             self.assertTrue((output / "t_shape" / "t_shape__p00__s01.npz").is_file())
             self.assertTrue((output / "metadata" / "backend" / "batched" / "run_info.json").is_file())
             self.assertTrue((output / "metadata" / "backend" / "timeline" / "run_info.json").is_file())
+            self.assertTrue((output / "constraints" / "t_shape.json").is_file())
+            timeline_lines = (output / "generation_timelines.txt").read_text().splitlines()
+            self.assertTrue(all(line.endswith("| constraints/t_shape.json") for line in timeline_lines))
             self.assertFalse((output / "_backend_output").exists())
             gesture = manifest["PH/PH__p00__s00"]
             self.assertNotIn("hold_start_frame", gesture)

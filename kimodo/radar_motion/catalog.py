@@ -146,8 +146,8 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         segment_durations=(1.5, 5.0, 1.5),
         hold_segment=1,
         prompts=(
-            "A person stands in place facing forward and raises both arms straight out to the sides up to shoulder height. "
-            "The person holds both arms straight out to the sides at shoulder height, forming a steady T shape without moving. "
+            "A person stands in place facing forward and lifts both arms out to the sides, stopping exactly when the hands reach shoulder height. "
+            "The person holds both arms straight out to the sides, level with the shoulders and parallel to the floor, hands no higher than the shoulders, forming a capital T shape. "
             "The person lowers both arms back down to rest beside the body.",
         ),
         convention="symmetric class; a left/right sign error in the constraints is invisible here, so validate on the single-arm classes first",
@@ -162,8 +162,8 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         segment_durations=(1.5, 5.0, 1.5),
         hold_segment=1,
         prompts=(
-            "A person stands in place facing forward and raises their left arm straight out to the left side up to shoulder height while the right arm stays relaxed. "
-            "The person holds the left arm straight out to the side at shoulder height without moving, keeping the right arm hanging beside the body. "
+            "A person stands in place facing forward and lifts their left arm sideways, stopping exactly when the left hand reaches shoulder height, while the right arm hangs relaxed. "
+            "The person holds the left arm straight out to the left side, level with the shoulder and parallel to the floor with the left hand no higher than the shoulder, while the right arm hangs beside the body. "
             "The person lowers the left arm back down to rest beside the body.",
         ),
         convention="left is the performing person's anatomical left",
@@ -178,8 +178,8 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         segment_durations=(1.5, 5.0, 1.5),
         hold_segment=1,
         prompts=(
-            "A person stands in place facing forward and raises their right arm straight out to the right side up to shoulder height while the left arm stays relaxed. "
-            "The person holds the right arm straight out to the side at shoulder height without moving, keeping the left arm hanging beside the body. "
+            "A person stands in place facing forward and lifts their right arm sideways, stopping exactly when the right hand reaches shoulder height, while the left arm hangs relaxed. "
+            "The person holds the right arm straight out to the right side, level with the shoulder and parallel to the floor with the right hand no higher than the shoulder, while the left arm hangs beside the body. "
             "The person lowers the right arm back down to rest beside the body.",
         ),
         convention="right is the performing person's anatomical right",
@@ -194,8 +194,8 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         segment_durations=(1.5, 5.0, 1.5),
         hold_segment=1,
         prompts=(
-            "A standing person facing forward raises both arms straight forward in front of the chest with straight elbows up to shoulder height. "
-            "The person holds both arms extended straight forward at shoulder height without moving, with the hands directly in front of the shoulders. "
+            "A standing person facing forward lifts both arms straight forward with the elbows locked straight, stopping exactly when the hands reach shoulder height. "
+            "The person holds both arms fully extended straight forward at shoulder height with the elbows locked straight, the arms parallel to the floor and to each other, and the hands directly in front of the shoulders at maximum reach. "
             "The person lowers both arms back down to rest beside the body.",
         ),
         convention=(
