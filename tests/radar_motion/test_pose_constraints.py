@@ -88,5 +88,26 @@ class PoseConstraintTest(unittest.TestCase):
         self.assertGreaterEqual(float(lw[2] - ls[2]), 0.95 * arm_length)
 
 
+    @unittest.skipUnless(torch.cuda.is_available(), "needs a CUDA device")
+    def test_cropped_constraints_keep_all_tensors_on_the_gpu(self) -> None:
+        # Regression: the multi_prompt path crops loaded constraints per
+        # segment; the rebuilt set must not mix fresh CPU index tensors with
+        # CUDA frame indices (create_pairs stacks them together).
+        from kimodo.motion_rep.conditioning import build_condition_dicts
+
+        skeleton = build_skeleton(22)
+        spec = POSE_CATALOG["t_shape"]
+        payload = build_hold_constraints(
+            spec.validation_profile, spec.segment_durations, spec.hold_segment
+        )
+        (constraint,) = load_constraints_lst(
+            payload, skeleton, device=torch.device("cuda:0")
+        )
+        cropped = constraint.crop_move(45, 195)
+        self.assertEqual(cropped.pos_indices.device, cropped.frame_indices.device)
+        index_dict, data_dict = build_condition_dicts([cropped])
+        self.assertTrue(len(index_dict["global_joints_positions"]))
+
+
 if __name__ == "__main__":
     unittest.main()
