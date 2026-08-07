@@ -67,6 +67,40 @@ def gesture_joints(profile: str, frames: int = 90) -> np.ndarray:
     return joints
 
 
+def pose_hold_joints(
+    profile: str,
+    frames: int = 240,
+    *,
+    transition_fraction: float = 0.2,
+) -> np.ndarray:
+    """Raise one or both arms, hold the pose, and lower them again.
+
+    The arm stays on a shoulder-centered ray with constant elbow/wrist radii,
+    so bone lengths never drift while the direction blends from hanging down
+    to the class target.
+    """
+
+    targets = {
+        "stand_still_pose": {},
+        "t_shape_pose": {16: (1.0, 0.0, 0.0), 17: (-1.0, 0.0, 0.0)},
+        "left_arm_horizontal_pose": {16: (1.0, 0.0, 0.0)},
+        "right_arm_horizontal_pose": {17: (-1.0, 0.0, 0.0)},
+        "both_arms_front_pose": {16: (0.0, 0.0, 1.0), 17: (0.0, 0.0, 1.0)},
+    }[profile]
+    joints = neutral_smpl22(frames)
+    phase = np.linspace(0.0, 1.0, frames)
+    ramp = np.clip(np.minimum(phase, 1.0 - phase) / transition_fraction, 0.0, 1.0)
+    down = np.array((0.0, -1.0, 0.0))
+    for shoulder_index, target in targets.items():
+        elbow_index, wrist_index = shoulder_index + 2, shoulder_index + 4
+        direction = (1.0 - ramp[:, None]) * down + ramp[:, None] * np.asarray(target)
+        direction /= np.linalg.norm(direction, axis=1, keepdims=True)
+        shoulder = joints[:, shoulder_index]
+        joints[:, elbow_index] = shoulder + 0.26 * direction
+        joints[:, wrist_index] = shoulder + 0.50 * direction
+    return joints
+
+
 def save_motion_bank(
     root: Path,
     *,
@@ -75,6 +109,8 @@ def save_motion_bank(
     count: int = 1,
     with_amass: bool = False,
     with_contacts: bool = True,
+    joints: np.ndarray | None = None,
+    extra_metadata: dict | None = None,
 ) -> None:
     manifest = {}
     for index in range(count):
@@ -82,7 +118,8 @@ def save_motion_bank(
         relative = Path(key) / f"{motion_id}.npz"
         path = root / relative
         path.parent.mkdir(parents=True, exist_ok=True)
-        joints = gesture_joints(profile)
+        if joints is None:
+            joints = gesture_joints(profile)
         arrays = {"posed_joints": joints.astype(np.float32)}
         if with_contacts:
             arrays["foot_contacts"] = np.ones((len(joints), 4), dtype=bool)
@@ -104,5 +141,6 @@ def save_motion_bank(
             "prompt": f"synthetic {profile}",
             "kimodo_npz": str(relative),
             "amass_npz": None if amass_relative is None else str(amass_relative),
+            **(extra_metadata or {}),
         }
     (root / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")

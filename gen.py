@@ -300,6 +300,7 @@ def main():
                 single = _slice_output_at(output, b)  # full stitched timeline (no crop)
                 entry = {
                     "mode": "multi_prompt",
+                    "prompt": prompt,
                     "segments": texts,
                     "segment_durations_sec": seg_durs,
                     "segment_frames": seg_frames,

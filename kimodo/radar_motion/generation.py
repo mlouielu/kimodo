@@ -17,7 +17,7 @@ import sys
 from dataclasses import asdict, dataclass
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterable
+from typing import Iterable, Mapping
 
 from .catalog import MotionSpec
 from .corpus import RankedPrompt
@@ -34,6 +34,10 @@ class GenerationPrompt:
     duration_seconds: float
     corpus_candidate_id: str | None = None
     corpus_score: float | None = None
+    # Segmented prompts run through the gen.py --multi_prompt timeline mode;
+    # hold_segment marks the transition-free pose segment for later slicing.
+    segment_durations: tuple[float, ...] = ()
+    hold_segment: int | None = None
 
 
 @dataclass(frozen=True)
@@ -92,6 +96,8 @@ def build_generation_plan(
                     prompt_index=index,
                     prompt=prompt,
                     duration_seconds=spec.duration_seconds,
+                    segment_durations=spec.segment_durations,
+                    hold_segment=spec.hold_segment,
                 )
             )
     for index, candidate in enumerate(corpus_prompts):
@@ -131,8 +137,14 @@ def _safe_key(value: str) -> str:
     return result
 
 
-def _write_prompt_file(plan: GenerationPlan, path: Path) -> None:
-    lines = [f"{prompt.prompt} | {prompt.duration_seconds:g}" for prompt in plan.prompts]
+def _duration_field(prompt: GenerationPrompt) -> str:
+    if prompt.segment_durations:
+        return " ".join(f"{duration:g}" for duration in prompt.segment_durations)
+    return f"{prompt.duration_seconds:g}"
+
+
+def _write_prompt_file(prompts: Iterable[GenerationPrompt], path: Path) -> None:
+    lines = [f"{prompt.prompt} | {_duration_field(prompt)}" for prompt in prompts]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
@@ -143,6 +155,7 @@ def backend_command(
     raw_output: Path,
     python: str = sys.executable,
     backend: Path | None = None,
+    multi_prompt: bool = False,
 ) -> list[str]:
     repo_root = Path(__file__).resolve().parents[2]
     backend = backend or repo_root / "gen.py"
@@ -166,45 +179,71 @@ def backend_command(
         "--export_amass",
         "--overwrite",
     ]
+    if multi_prompt:
+        command.append("--multi_prompt")
     if plan.deterministic:
         command.append("--deterministic")
     return command
+
+
+def _hold_frames(prompt: GenerationPrompt, metadata: Mapping) -> tuple[int, int] | None:
+    """Frame window of the declared hold segment inside the stitched timeline.
+
+    Prefer the backend's exact per-segment frame counts; fall back to the
+    planned durations at the reported frame rate (identical arithmetic to
+    ``gen.py`` ``segments_from_spec``).
+    """
+
+    if not prompt.segment_durations or prompt.hold_segment is None:
+        return None
+    segment_frames = metadata.get("segment_frames")
+    if not segment_frames:
+        fps = float(metadata.get("fps", 30.0))
+        segment_frames = [int(duration * fps) for duration in prompt.segment_durations]
+    if len(segment_frames) != len(prompt.segment_durations):
+        raise RuntimeError(
+            f"backend returned {len(segment_frames)} segments for a "
+            f"{len(prompt.segment_durations)}-segment prompt: {prompt.prompt!r}"
+        )
+    start = int(sum(segment_frames[: prompt.hold_segment]))
+    return start, start + int(segment_frames[prompt.hold_segment])
 
 
 def _organize_backend_outputs(
     plan: GenerationPlan,
     *,
     output_root: Path,
-    raw_output: Path,
+    raw_outputs: Iterable[Path],
 ) -> dict:
-    manifest_path = raw_output / "manifest.json"
-    if not manifest_path.is_file():
-        raise RuntimeError(f"generation backend did not write {manifest_path}")
-    backend_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
-    if not isinstance(backend_manifest, dict):
-        raise RuntimeError("generation backend manifest must be a JSON object")
     by_prompt = {prompt.prompt: prompt for prompt in plan.prompts}
     preflight = []
     observed_counts: dict[str, int] = {}
-    for backend_stem, metadata in sorted(backend_manifest.items()):
-        if not isinstance(metadata, dict):
-            raise RuntimeError(f"backend manifest entry {backend_stem!r} is not an object")
-        if backend_stem != Path(backend_stem).name:
-            raise RuntimeError(f"unsafe backend output stem: {backend_stem!r}")
-        prompt_text = metadata.get("prompt")
-        if prompt_text not in by_prompt:
-            raise RuntimeError(f"backend manifest prompt is absent from generation plan: {prompt_text!r}")
-        prompt = by_prompt[prompt_text]
-        counter_key = f"{prompt.motion_key}:{prompt.prompt_index}"
-        observed_counts[counter_key] = observed_counts.get(counter_key, 0) + 1
-        source_motion = raw_output / f"{backend_stem}.npz"
-        source_amass = raw_output / f"{backend_stem}_amass.npz"
-        if not source_motion.is_file() or not source_amass.is_file():
-            raise RuntimeError(
-                f"backend output pair is incomplete for {backend_stem}: "
-                f"motion={source_motion.is_file()} amass={source_amass.is_file()}"
-            )
-        preflight.append((backend_stem, metadata, prompt, source_motion, source_amass))
+    for raw_output in raw_outputs:
+        manifest_path = raw_output / "manifest.json"
+        if not manifest_path.is_file():
+            raise RuntimeError(f"generation backend did not write {manifest_path}")
+        backend_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        if not isinstance(backend_manifest, dict):
+            raise RuntimeError("generation backend manifest must be a JSON object")
+        for backend_stem, metadata in sorted(backend_manifest.items()):
+            if not isinstance(metadata, dict):
+                raise RuntimeError(f"backend manifest entry {backend_stem!r} is not an object")
+            if backend_stem != Path(backend_stem).name:
+                raise RuntimeError(f"unsafe backend output stem: {backend_stem!r}")
+            prompt_text = metadata.get("prompt")
+            if prompt_text not in by_prompt:
+                raise RuntimeError(f"backend manifest prompt is absent from generation plan: {prompt_text!r}")
+            prompt = by_prompt[prompt_text]
+            counter_key = f"{prompt.motion_key}:{prompt.prompt_index}"
+            observed_counts[counter_key] = observed_counts.get(counter_key, 0) + 1
+            source_motion = raw_output / f"{backend_stem}.npz"
+            source_amass = raw_output / f"{backend_stem}_amass.npz"
+            if not source_motion.is_file() or not source_amass.is_file():
+                raise RuntimeError(
+                    f"backend output pair is incomplete for {backend_stem}: "
+                    f"motion={source_motion.is_file()} amass={source_amass.is_file()}"
+                )
+            preflight.append((backend_stem, metadata, prompt, source_motion, source_amass))
 
     expected = len(plan.prompts) * plan.samples_per_prompt
     if len(preflight) != expected:
@@ -252,6 +291,10 @@ def _organize_backend_outputs(
             "amass_npz": str(destination_amass.relative_to(output_root)),
             "backend_stem": backend_stem,
         }
+        hold = _hold_frames(prompt, metadata)
+        if hold is not None:
+            record["hold_segment"] = prompt.hold_segment
+            record["hold_start_frame"], record["hold_stop_frame"] = hold
         organized[str(destination_motion.relative_to(output_root).with_suffix(""))] = record
 
     return organized
@@ -269,35 +312,60 @@ def run_generation(
 
     output_root = output_root.resolve()
     plan_path = output_root / "generation_plan.json"
-    prompt_file = output_root / "generation_prompts.txt"
-    raw_output = output_root / "_backend_output"
-    command = backend_command(
-        plan,
-        prompt_file=prompt_file,
-        raw_output=raw_output,
-        python=python,
-        backend=backend,
-    )
+    backend_root = output_root / "_backend_output"
+
+    # Plain prompts stay in the GPU-batched backend mode; segmented prompts
+    # need the --multi_prompt timeline mode, so they run as a second invocation.
+    groups = []
+    batched = [prompt for prompt in plan.prompts if not prompt.segment_durations]
+    timelines = [prompt for prompt in plan.prompts if prompt.segment_durations]
+    if batched:
+        groups.append(("batched", batched, output_root / "generation_prompts.txt", False))
+    if timelines:
+        groups.append(("timeline", timelines, output_root / "generation_timelines.txt", True))
+
+    commands = [
+        {
+            "group": group,
+            "argv": backend_command(
+                plan,
+                prompt_file=prompt_file,
+                raw_output=backend_root / group,
+                python=python,
+                backend=backend,
+                multi_prompt=multi_prompt,
+            ),
+        }
+        for group, _, prompt_file, multi_prompt in groups
+    ]
     if dry_run:
-        return {"dry_run": True, "argv": command, "expected": plan.to_dict()}
+        return {"dry_run": True, "commands": commands, "expected": plan.to_dict()}
 
     if output_root.exists() and (not output_root.is_dir() or any(output_root.iterdir())):
         raise FileExistsError(f"generation output must be a new or empty directory: {output_root}")
     output_root.mkdir(parents=True, exist_ok=True)
     plan_path.write_text(json.dumps(plan.to_dict(), indent=2) + "\n")
-    _write_prompt_file(plan, prompt_file)
-    (output_root / "generation_command.json").write_text(json.dumps({"argv": command}, indent=2) + "\n")
+    for _, prompts, prompt_file, _ in groups:
+        _write_prompt_file(prompts, prompt_file)
+    (output_root / "generation_command.json").write_text(json.dumps({"commands": commands}, indent=2) + "\n")
 
-    subprocess.run(command, check=True)
-    manifest = _organize_backend_outputs(plan, output_root=output_root, raw_output=raw_output)
-    metadata_dir = output_root / "metadata" / "backend"
-    metadata_dir.mkdir(parents=True, exist_ok=True)
-    for name in ("manifest.json", "run_info.json"):
-        source = raw_output / name
-        if source.exists():
-            shutil.move(str(source), metadata_dir / name)
+    for command in commands:
+        subprocess.run(command["argv"], check=True)
+    raw_outputs = [backend_root / group for group, _, _, _ in groups]
+    manifest = _organize_backend_outputs(plan, output_root=output_root, raw_outputs=raw_outputs)
+    for group, _, _, _ in groups:
+        metadata_dir = output_root / "metadata" / "backend" / group
+        metadata_dir.mkdir(parents=True, exist_ok=True)
+        for name in ("manifest.json", "run_info.json"):
+            source = backend_root / group / name
+            if source.exists():
+                shutil.move(str(source), metadata_dir / name)
+        try:
+            (backend_root / group).rmdir()
+        except OSError:
+            pass
     try:
-        raw_output.rmdir()
+        backend_root.rmdir()
     except OSError:
         pass
     (output_root / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

@@ -28,12 +28,31 @@ class GenerationTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / "run"
             result = run_generation(plan, output, dry_run=True)
-            argv = result["argv"]
+            self.assertEqual(len(result["commands"]), 1)
+            argv = result["commands"][0]["argv"]
             self.assertEqual(argv.count("gen.py"), 0)
             self.assertEqual(sum(value.endswith("gen.py") for value in argv), 1)
             self.assertEqual(argv.count("--prompt_file"), 1)
             self.assertIn("--export_amass", argv)
+            self.assertNotIn("--multi_prompt", argv)
             self.assertFalse(output.exists())
+
+    def test_segmented_poses_run_as_a_separate_timeline_invocation(self) -> None:
+        plan = build_generation_plan(
+            resolve_motion_specs(["PH", "t_shape"]),
+            samples_per_prompt=2,
+            model="kimodo-smplx-rp",
+        )
+        timeline = [prompt for prompt in plan.prompts if prompt.segment_durations]
+        self.assertEqual([prompt.motion_key for prompt in timeline], ["t_shape"])
+        self.assertEqual(timeline[0].hold_segment, 1)
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / "run"
+            result = run_generation(plan, output, dry_run=True)
+            by_group = {command["group"]: command["argv"] for command in result["commands"]}
+            self.assertEqual(set(by_group), {"batched", "timeline"})
+            self.assertNotIn("--multi_prompt", by_group["batched"])
+            self.assertIn("--multi_prompt", by_group["timeline"])
 
     def test_generation_refuses_to_mix_with_an_existing_run(self) -> None:
         plan = build_generation_plan(
@@ -66,7 +85,7 @@ class GenerationTest(unittest.TestCase):
                 (raw / f"{stem}_amass.npz").touch()
             (raw / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
             with self.assertRaisesRegex(RuntimeError, "unbalanced"):
-                _organize_backend_outputs(plan, output_root=output, raw_output=raw)
+                _organize_backend_outputs(plan, output_root=output, raw_outputs=[raw])
             self.assertFalse((output / "PH").exists())
 
     def test_backend_outputs_are_organized_with_reproducible_names(self) -> None:
@@ -85,15 +104,16 @@ class GenerationTest(unittest.TestCase):
                     parser.add_argument("--prompt_file")
                     parser.add_argument("--output")
                     parser.add_argument("--num_samples", type=int)
+                    parser.add_argument("--multi_prompt", action="store_true")
                     args, _ = parser.parse_known_args()
                     output = Path(args.output)
                     output.mkdir(parents=True)
                     manifest = {}
-                    prompts = []
+                    lines = []
                     for line in Path(args.prompt_file).read_text().splitlines():
-                        prompt, _ = line.rsplit(" | ", 1)
-                        prompts.append(prompt)
-                    for prompt_index, prompt in enumerate(prompts):
+                        prompt, durations = line.rsplit(" | ", 1)
+                        lines.append((prompt, durations))
+                    for prompt_index, (prompt, durations) in enumerate(lines):
                         for sample_index in range(args.num_samples):
                             stem = f"{prompt_index:04d}_{sample_index:02d}"
                             np.savez(output / f"{stem}.npz", posed_joints=np.zeros((3, 22, 3)))
@@ -102,7 +122,13 @@ class GenerationTest(unittest.TestCase):
                                 trans=np.zeros((3, 3)),
                                 poses=np.zeros((3, 165)),
                             )
-                            manifest[stem] = {"prompt": prompt, "sample_index": sample_index}
+                            entry = {"prompt": prompt, "sample_index": sample_index}
+                            if args.multi_prompt:
+                                entry["fps"] = 30.0
+                                entry["segment_frames"] = [
+                                    int(float(value) * 30.0) for value in durations.split()
+                                ]
+                            manifest[stem] = entry
                     (output / "manifest.json").write_text(json.dumps(manifest))
                     (output / "run_info.json").write_text("{}")
                     """
@@ -110,17 +136,25 @@ class GenerationTest(unittest.TestCase):
                 encoding="utf-8",
             )
             plan = build_generation_plan(
-                resolve_motion_specs(["PH"]),
+                resolve_motion_specs(["PH", "t_shape"]),
                 samples_per_prompt=2,
                 model="kimodo-smplx-rp",
             )
             output = root / "generated"
             manifest = run_generation(plan, output, python=sys.executable, backend=backend)
-            self.assertEqual(len(manifest), 6)
+            self.assertEqual(len(manifest), 8)
             self.assertTrue((output / "PH" / "PH__p00__s00.npz").is_file())
             self.assertTrue((output / "PH" / "PH__p02__s01_amass.npz").is_file())
-            self.assertTrue((output / "metadata" / "backend" / "run_info.json").is_file())
+            self.assertTrue((output / "t_shape" / "t_shape__p00__s01.npz").is_file())
+            self.assertTrue((output / "metadata" / "backend" / "batched" / "run_info.json").is_file())
+            self.assertTrue((output / "metadata" / "backend" / "timeline" / "run_info.json").is_file())
             self.assertFalse((output / "_backend_output").exists())
+            gesture = manifest["PH/PH__p00__s00"]
+            self.assertNotIn("hold_start_frame", gesture)
+            pose = manifest["t_shape/t_shape__p00__s00"]
+            self.assertEqual(pose["hold_segment"], 1)
+            self.assertEqual(pose["hold_start_frame"], 45)
+            self.assertEqual(pose["hold_stop_frame"], 195)
 
 
 if __name__ == "__main__":

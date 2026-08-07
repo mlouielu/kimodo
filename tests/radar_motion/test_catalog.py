@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import unittest
 
-from kimodo.radar_motion.catalog import DI_GESTURES, resolve_motion_specs
+from kimodo.radar_motion.catalog import DI_GESTURES, POSE_CATALOG, resolve_motion_specs
 
 
 class CatalogTest(unittest.TestCase):
@@ -24,6 +24,23 @@ class CatalogTest(unittest.TestCase):
                     or "feet and torso mostly still" in normalized
                     or "torso and feet mostly still" in normalized
                 )
+
+    def test_segmented_poses_declare_a_transition_free_hold(self) -> None:
+        for key, spec in POSE_CATALOG.items():
+            if key == "stand_still":
+                self.assertEqual(spec.segment_durations, ())
+                continue
+            with self.subTest(key=key):
+                self.assertEqual(len(spec.segment_durations), 3)
+                self.assertEqual(spec.hold_segment, 1)
+                self.assertAlmostEqual(sum(spec.segment_durations), spec.duration_seconds)
+                # The hold must dominate the clip so the export keeps enough
+                # frames for a radar integration window.
+                self.assertGreaterEqual(spec.segment_durations[1], 3.0)
+                for prompt in spec.prompts:
+                    sentences = [part for part in (s.strip() for s in prompt.split(".")) if part]
+                    self.assertEqual(len(sentences), 3, prompt)
+                    self.assertIn("hold", sentences[1].lower())
 
     def test_alias_resolution_preserves_catalog_order_without_duplicates(self) -> None:
         specs = resolve_motion_specs(["push", "PH", "jumping jack", "squatting"])

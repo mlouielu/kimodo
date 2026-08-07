@@ -105,8 +105,15 @@ def amass_to_vertices(
     ground: bool = True,
     flat_hand_mean: bool = True,
     chunk_frames: int = 64,
+    frame_range: tuple[int, int] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict]:
-    """Skin one AMASS motion with the official ``smplx`` Python package."""
+    """Skin one AMASS motion with the official ``smplx`` Python package.
+
+    ``frame_range`` slices the pose parameters before skinning (half-open
+    ``[start, stop)`` in source frames), so trimming a hold window never pays
+    for SMPL-X forward passes on discarded transition frames and grounding is
+    computed from the kept frames only.
+    """
 
     try:
         import smplx
@@ -118,6 +125,15 @@ def amass_to_vertices(
     if chunk_frames <= 0:
         raise ValueError("chunk_frames must be positive")
     parts, trans, betas, gender, fps = load_amass_parameters(path, recenter_horizontal=recenter_horizontal)
+    source_frames = len(trans)
+    if frame_range is not None:
+        start, stop = int(frame_range[0]), int(frame_range[1])
+        if not 0 <= start < stop <= source_frames:
+            raise ValueError(
+                f"frame_range {frame_range} is outside the {source_frames}-frame motion {path}"
+            )
+        trans = trans[start:stop]
+        parts = {name: values[start:stop] for name, values in parts.items()}
     model = smplx.create(
         str(model_dir),
         model_type="smplx",
@@ -162,6 +178,8 @@ def amass_to_vertices(
     metadata = {
         "source_amass": str(path.resolve()),
         "frames": len(vertex_array),
+        "source_frames": source_frames,
+        "source_frame_range": None if frame_range is None else [int(frame_range[0]), int(frame_range[1])],
         "fps": fps,
         "gender": gender,
         "num_betas": len(betas),
@@ -232,7 +250,10 @@ def export_mesh_bank(
     recenter_horizontal: bool = False,
     ground: bool = True,
     chunk_frames: int = 64,
+    trim: str = "none",
 ) -> dict:
+    if trim not in {"none", "hold"}:
+        raise ValueError("trim must be none or hold")
     source_root = Path(report["root"])
     output_root.mkdir(parents=True, exist_ok=True)
     records = []
@@ -248,12 +269,18 @@ def export_mesh_bank(
             if row["amass"] is None:
                 raise FileNotFoundError(f"{row['motion_id']} has no AMASS sibling")
             amass_path = source_root / row["amass"]
+            # Pose classes carry the audited transition-free hold window;
+            # clips without one (activities, gestures) export in full.
+            frame_range = None
+            if trim == "hold" and row.get("hold"):
+                frame_range = (row["hold"]["start_frame"], row["hold"]["stop_frame"])
             vertices, faces, metadata = amass_to_vertices(
                 amass_path,
                 model_dir,
                 recenter_horizontal=recenter_horizontal,
                 ground=ground,
                 chunk_frames=chunk_frames,
+                frame_range=frame_range,
             )
             destination = output_root / key / row["motion_id"]
             if output_format == "npz":
@@ -270,6 +297,7 @@ def export_mesh_bank(
                     "motion_key": key,
                     "motion_id": row["motion_id"],
                     "source_amass": str(amass_path),
+                    "trimmed_to_hold": frame_range is not None,
                     **saved,
                     "metadata": metadata,
                 }
@@ -281,6 +309,7 @@ def export_mesh_bank(
         "smplx_model_dir": str(model_dir.resolve()),
         "recenter_horizontal": recenter_horizontal,
         "ground": ground,
+        "trim": trim,
         "records": records,
     }
     (output_root / "mesh_manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")

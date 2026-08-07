@@ -79,6 +79,63 @@ class MeshExportTest(unittest.TestCase):
             np.testing.assert_array_equal(faces, FakeModel.faces)
             self.assertEqual(metadata["frames"], frames)
 
+    def test_frame_range_slices_before_skinning_and_grounds_kept_frames_only(self) -> None:
+        class FakeOutput:
+            def __init__(self, vertices: torch.Tensor) -> None:
+                self.vertices = vertices
+
+        class FakeModel:
+            num_expression_coeffs = 10
+            faces = np.array(((0, 1, 2),), dtype=np.int64)
+
+            def __init__(self, batch_size: int) -> None:
+                self.batch_size = batch_size
+                self.skinned_frames = 0
+
+            def __call__(self, **values):
+                self.skinned_frames += self.batch_size
+                frame = values["transl"][:, None, :]
+                return FakeOutput(frame.repeat(1, 3, 1))
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            path = root / "motion_amass.npz"
+            frames = 10
+            trans = np.zeros((frames, 3), dtype=np.float32)
+            trans[:, 2] = np.arange(frames)  # transition frames sit lowest
+            np.savez(
+                path,
+                trans=trans,
+                poses=np.zeros((frames, 165), dtype=np.float32),
+                betas=np.zeros(16, dtype=np.float32),
+            )
+            created = []
+
+            def create(*_args, **kwargs):
+                model = FakeModel(kwargs["batch_size"])
+                created.append(model)
+                return model
+
+            fake_smplx = mock.Mock(create=create)
+            with mock.patch.dict("sys.modules", {"smplx": fake_smplx}):
+                vertices, _, metadata = amass_to_vertices(
+                    path,
+                    root,
+                    ground=True,
+                    chunk_frames=4,
+                    frame_range=(3, 7),
+                )
+            self.assertEqual(vertices.shape[0], 4)
+            self.assertEqual(created[0].skinned_frames, 4)
+            self.assertEqual(metadata["frames"], 4)
+            self.assertEqual(metadata["source_frames"], frames)
+            self.assertEqual(metadata["source_frame_range"], [3, 7])
+            # Ground offset comes from kept frame 3, not discarded frame 0.
+            self.assertEqual(metadata["ground_offset_removed_m"], 3.0)
+            with mock.patch.dict("sys.modules", {"smplx": fake_smplx}):
+                with self.assertRaisesRegex(ValueError, "frame_range"):
+                    amass_to_vertices(path, root, frame_range=(3, 11))
+
     def test_packed_amass_loader_preserves_motion_when_recentering(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "motion_amass.npz"

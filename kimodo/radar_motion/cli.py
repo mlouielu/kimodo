@@ -83,7 +83,11 @@ def build_parser() -> argparse.ArgumentParser:
     generate.add_argument(
         "--motions",
         default="activities",
-        help=("comma list of boxing,jack,jump,squat,PH,PL,LS,RS,CT,AT; or activities, gestures, all"),
+        help=(
+            "comma list of boxing,jack,jump,squat,PH,PL,LS,RS,CT,AT,"
+            "stand_still,t_shape,left_arm_horizontal,right_arm_horizontal,both_arm_front; "
+            "or activities, poses, gestures, all"
+        ),
     )
     generate.add_argument("--output", type=Path, required=True)
     generate.add_argument("--samples-per-prompt", type=int, default=3)
@@ -140,6 +144,12 @@ def build_parser() -> argparse.ArgumentParser:
     mesh.add_argument("--recenter-horizontal", action="store_true")
     mesh.add_argument("--no-ground", action="store_true")
     mesh.add_argument("--chunk-frames", type=int, default=64)
+    mesh.add_argument(
+        "--trim",
+        choices=("none", "hold"),
+        default="none",
+        help="export only the audited transition-free hold window (pose classes; other clips stay full length)",
+    )
     return parser
 
 
@@ -266,6 +276,7 @@ def main(argv: list[str] | None = None) -> None:
             recenter_horizontal=args.recenter_horizontal,
             ground=not args.no_ground,
             chunk_frames=args.chunk_frames,
+            trim=args.trim,
         )
         print(f"exported {len(manifest['records'])} mesh sequences to {args.output}")
         return

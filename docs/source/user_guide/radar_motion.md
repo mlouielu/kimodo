@@ -110,10 +110,31 @@ request shoulder/elbow/forearm/hand motion and planted feet. Kimodo's 22-joint
 QA representation has no finger joints, so the automated test verifies wrist
 travel and elbow participation—not finger articulation.
 
-Generation loads the Kimodo model once for the whole prompt plan. Every run
-writes the exact prompts, durations, seed, model, command, backend metadata,
-plain Kimodo NPZ, and AMASS NPZ. Use `--dry-run` to inspect the plan without
-loading a model.
+Generate the five DRAI pose classes:
+
+```bash
+kimodo_radar generate \
+  --motions poses \
+  --samples-per-prompt 3 \
+  --output runs/drai_pose_v1 \
+  --audit
+```
+
+Except for `stand_still`, each pose is generated as a three-segment
+`--multi_prompt` timeline (`raise. hold. lower.`, 1.5 s + 5 s + 1.5 s) so that
+the clip contains an explicit transition-free hold. The generation manifest
+records the hold segment's exact frame window (`hold_start_frame`,
+`hold_stop_frame`); the audit judges the arm geometry inside that window (with
+a small margin against segment-boundary bleed) and the mesh export can slice
+it out with `--trim hold`. Because text boundaries are nominal rather than
+enforced, the audit still verifies quiescence and wrist placement instead of
+trusting the timeline blindly.
+
+Generation loads the Kimodo model once per backend mode: plain prompts run as
+one GPU-batched invocation and segmented pose timelines run as a second
+`--multi_prompt` invocation. Every run writes the exact prompts, durations,
+seed, model, commands, backend metadata, plain Kimodo NPZ, and AMASS NPZ. Use
+`--dry-run` to inspect the plan without loading a model.
 
 ## 3. Audit correctness and diversity
 
@@ -132,6 +153,8 @@ The audit checks:
 - malformed skeletons through body-scale and bone-length consistency checks;
 - class-specific vertical, knee, foot, arm, and coordination behavior;
 - PH/PL/LS/RS direction and CT/AT signed loop direction;
+- pose hold duration, arm steadiness, and wrist geometry inside the
+  transition-free hold window;
 - full-arm gesture participation via wrist and elbow paths;
 - peak velocity and the fraction above a configurable radar velocity limit;
 - contact-conditioned foot skate (reported as a review warning);
@@ -184,12 +207,20 @@ offset for the entire sequence. Optional `--recenter-horizontal` likewise
 applies one rigid horizontal offset and preserves frame-to-frame translation;
 it never pins the person independently in every frame.
 
+`--trim hold` exports only the audited transition-free hold window of pose
+classes (the raise and lower transitions are dropped before SMPL-X skinning,
+so no forward passes are spent on discarded frames and grounding uses the kept
+frames only). Clips without a hold window—activities, gestures, corpus
+motions—are exported in full, and each mesh record notes `trimmed_to_hold`
+plus the source frame range.
+
 ## Output layout
 
 ```text
 run/
   generation_plan.json
   generation_prompts.txt
+  generation_timelines.txt
   generation_command.json
   manifest.json
   boxing/

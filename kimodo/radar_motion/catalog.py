@@ -17,7 +17,13 @@ MotionKind = Literal["activity", "pose", "di_gesture", "corpus"]
 
 @dataclass(frozen=True)
 class MotionSpec:
-    """One semantic motion class and its prompt variations."""
+    """One semantic motion class and its prompt variations.
+
+    When ``segment_durations`` is set, each prompt is a period-separated
+    timeline for the ``gen.py --multi_prompt`` backend and ``hold_segment``
+    names the segment that contains the pose itself (without the raise and
+    lower transitions), so downstream export can slice it out by frame.
+    """
 
     key: str
     display_name: str
@@ -27,12 +33,31 @@ class MotionSpec:
     validation_profile: str
     periodic: bool = False
     convention: str | None = None
+    segment_durations: tuple[float, ...] = ()
+    hold_segment: int | None = None
 
     def __post_init__(self) -> None:
         if not self.key or not self.prompts:
             raise ValueError("motion specifications need a key and prompts")
         if self.duration_seconds <= 0.0:
             raise ValueError("motion duration must be positive")
+        if not self.segment_durations:
+            if self.hold_segment is not None:
+                raise ValueError("hold_segment requires segment_durations")
+            return
+        if any(duration <= 0.0 for duration in self.segment_durations):
+            raise ValueError("segment durations must be positive")
+        if abs(sum(self.segment_durations) - self.duration_seconds) > 1e-6:
+            raise ValueError("duration_seconds must equal the segment duration sum")
+        if self.hold_segment is None or not 0 <= self.hold_segment < len(self.segment_durations):
+            raise ValueError("segmented motions need a hold_segment index in range")
+        for prompt in self.prompts:
+            sentences = [text for text in (part.strip() for part in prompt.split(".")) if text]
+            if len(sentences) != len(self.segment_durations):
+                raise ValueError(
+                    f"prompt must have exactly {len(self.segment_durations)} sentences "
+                    f"(one per segment): {prompt!r}"
+                )
 
 
 ACTIVITY_CATALOG: dict[str, MotionSpec] = {
@@ -115,11 +140,15 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         key="t_shape",
         display_name="T-shape",
         kind="pose",
-        duration_seconds=6.0,
+        duration_seconds=8.0,
         periodic=False,
         validation_profile="t_shape_pose",
+        segment_durations=(1.5, 5.0, 1.5),
+        hold_segment=1,
         prompts=(
-            "A person stands in place and raises both arms straight out to the sides at shoulder height, forming a T.",
+            "A person stands in place facing forward and raises both arms straight out to the sides up to shoulder height. "
+            "The person holds both arms straight out to the sides at shoulder height, forming a steady T shape without moving. "
+            "The person lowers both arms back down to rest beside the body.",
         ),
         convention="symmetric class; a left/right sign error in the constraints is invisible here, so validate on the single-arm classes first",
     ),
@@ -127,11 +156,15 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         key="left_arm_horizontal",
         display_name="Left arm horizontal",
         kind="pose",
-        duration_seconds=6.0,
+        duration_seconds=8.0,
         periodic=False,
         validation_profile="left_arm_horizontal_pose",
+        segment_durations=(1.5, 5.0, 1.5),
+        hold_segment=1,
         prompts=(
-            "A person stands in place and extends their left arm straight out to the side at shoulder height, holding it steady.",
+            "A person stands in place facing forward and raises their left arm straight out to the left side up to shoulder height while the right arm stays relaxed. "
+            "The person holds the left arm straight out to the side at shoulder height without moving, keeping the right arm hanging beside the body. "
+            "The person lowers the left arm back down to rest beside the body.",
         ),
         convention="left is the performing person's anatomical left",
     ),
@@ -139,11 +172,15 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         key="right_arm_horizontal",
         display_name="Right arm horizontal",
         kind="pose",
-        duration_seconds=6.0,
+        duration_seconds=8.0,
         periodic=False,
         validation_profile="right_arm_horizontal_pose",
+        segment_durations=(1.5, 5.0, 1.5),
+        hold_segment=1,
         prompts=(
-            "A person stands in place and extends their right arm straight out to the side at shoulder height, holding it steady.",
+            "A person stands in place facing forward and raises their right arm straight out to the right side up to shoulder height while the left arm stays relaxed. "
+            "The person holds the right arm straight out to the side at shoulder height without moving, keeping the left arm hanging beside the body. "
+            "The person lowers the right arm back down to rest beside the body.",
         ),
         convention="right is the performing person's anatomical right",
     ),
@@ -151,11 +188,15 @@ POSE_CATALOG: dict[str, MotionSpec] = {
         key="both_arm_front",
         display_name="Both arms forward",
         kind="pose",
-        duration_seconds=6.0,
+        duration_seconds=8.0,
         periodic=False,
         validation_profile="both_arms_front_pose",
+        segment_durations=(1.5, 5.0, 1.5),
+        hold_segment=1,
         prompts=(
-            "A standing person extends both arms in front of the chest with straight elbows and the hands at shoulder height, then holds the pose steadily.",
+            "A standing person facing forward raises both arms straight forward in front of the chest with straight elbows up to shoulder height. "
+            "The person holds both arms extended straight forward at shoulder height without moving, with the hands directly in front of the shoulders. "
+            "The person lowers both arms back down to rest beside the body.",
         ),
         convention=(
             "forward is straight ahead of the person's chest; this class collapses toward "

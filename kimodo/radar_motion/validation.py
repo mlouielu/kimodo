@@ -66,6 +66,15 @@ SMPL22_BONES = (
 )
 
 
+POSE_PROFILES = {
+    "stand_still_pose",
+    "t_shape_pose",
+    "left_arm_horizontal_pose",
+    "right_arm_horizontal_pose",
+    "both_arms_front_pose",
+}
+
+
 @dataclass(frozen=True)
 class MotionRecord:
     motion_id: str
@@ -74,6 +83,10 @@ class MotionRecord:
     amass_path: Path | None
     prompt: str | None
     validation_profile: str
+    # Declared transition-free hold window from the generation manifest
+    # (timeline-mode poses); None means the audit detects one kinematically.
+    hold_start_frame: int | None = None
+    hold_stop_frame: int | None = None
 
 
 @dataclass(frozen=True)
@@ -157,6 +170,50 @@ def _moving_segment(values: np.ndarray, fps: float) -> slice:
     return slice(max(0, int(active[0]) - 1), min(len(values), int(active[-1]) + 2))
 
 
+_ARM_JOINTS = (
+    SMPL22["left_shoulder"],
+    SMPL22["right_shoulder"],
+    SMPL22["left_elbow"],
+    SMPL22["right_elbow"],
+    SMPL22["left_wrist"],
+    SMPL22["right_wrist"],
+)
+
+
+def _steady_hold_window(relative: np.ndarray, fps: float) -> tuple[int, int]:
+    """Longest quiet arm segment that is farthest from the opening posture.
+
+    Fallback for pose clips generated without a declared timeline: the
+    raise/hold/lower shape leaves one low-speed run whose arm posture deviates
+    most from frame zero, which is the transition-free hold.
+    """
+
+    arm = relative[:, _ARM_JOINTS, :]
+    speed = np.linalg.norm(np.diff(arm, axis=0), axis=2).max(axis=1) * fps
+    if not np.any(speed > 0.0):
+        return 0, len(relative)
+    quiet = np.concatenate([[False], speed <= max(0.06, 0.25 * float(speed.max())), [False]])
+    edges = np.flatnonzero(np.diff(quiet.astype(np.int8)))
+    runs = [
+        (int(start), min(int(stop) + 1, len(relative)))
+        for start, stop in zip(edges[::2], edges[1::2])
+        if stop - start >= fps
+    ]
+    if not runs:
+        return 0, len(relative)
+    deviation = np.linalg.norm(arm - arm[[0]], axis=2).mean(axis=1)
+    return max(runs, key=lambda run: float(deviation[run[0] : run[1]].mean()))
+
+
+def _hold_margin(start: int, stop: int, fps: float) -> tuple[int, int]:
+    """Shave the blend tails so segment-boundary bleed stays out of the hold."""
+
+    margin = int(round(0.25 * fps))
+    if stop - start > 2 * margin + int(fps):
+        return start + margin, stop - margin
+    return start, stop
+
+
 def _signed_excursion(values: np.ndarray) -> float:
     count = max(1, len(values) // 10)
     baseline = float(np.median(values[:count]))
@@ -190,6 +247,7 @@ def motion_metrics(
     foot_contacts: np.ndarray | None,
     fps: float,
     alias_speed_mps: float,
+    hold_frames: tuple[int, int] | None = None,
 ) -> tuple[dict[str, float], np.ndarray]:
     joints = np.asarray(joints, dtype=np.float64)
     if joints.ndim != 3 or joints.shape[1:] != (22, 3):
@@ -253,6 +311,22 @@ def motion_metrics(
     right_shoulder = relative[:, SMPL22["right_shoulder"]]
     right_segment = _moving_segment(right_wrist, fps)
     gesture_wrist = right_wrist[right_segment]
+
+    # Transition-free hold window: declared by the generation timeline when
+    # available, otherwise detected from arm quiescence (legacy pose banks).
+    if hold_frames is not None:
+        hold_start = int(np.clip(hold_frames[0], 0, len(joints) - 1))
+        hold_stop = int(np.clip(hold_frames[1], hold_start + 1, len(joints)))
+    else:
+        hold_start, hold_stop = _steady_hold_window(relative, fps)
+    hold_start, hold_stop = _hold_margin(hold_start, hold_stop, fps)
+    hold = slice(hold_start, hold_stop)
+    hold_velocity = velocity[hold_start : max(hold_stop - 1, hold_start), 16:22]
+    hold_arm_speed = float(hold_velocity.mean()) if hold_velocity.size else 0.0
+
+    def _hold_offset(joint: str, shoulder: str, axis: int, sign: float = 1.0) -> float:
+        offset = relative[hold, SMPL22[joint], axis] - relative[hold, SMPL22[shoulder], axis]
+        return float(sign * offset.mean())
 
     airborne_fraction = float("nan")
     contact_foot_speed_p95 = float("nan")
@@ -318,6 +392,19 @@ def motion_metrics(
         "dominant_motion_frequency_hz": _dominant_frequency(
             wrist_height + pelvis[:, 1], fps
         ),
+        "hold_start_frame": float(hold_start),
+        "hold_stop_frame": float(hold_stop),
+        "hold_seconds": float((hold_stop - hold_start) / fps),
+        "hold_arm_speed_mps": hold_arm_speed,
+        # Wrist positions relative to the same-side shoulder, averaged over the
+        # hold; lateral offsets are signed outward (positive = extended away
+        # from the body on that side).
+        "hold_left_wrist_lateral_offset_m": _hold_offset("left_wrist", "left_shoulder", 0),
+        "hold_right_wrist_lateral_offset_m": _hold_offset("right_wrist", "right_shoulder", 0, sign=-1.0),
+        "hold_left_wrist_height_offset_m": _hold_offset("left_wrist", "left_shoulder", 1),
+        "hold_right_wrist_height_offset_m": _hold_offset("right_wrist", "right_shoulder", 1),
+        "hold_left_wrist_forward_offset_m": _hold_offset("left_wrist", "left_shoulder", 2),
+        "hold_right_wrist_forward_offset_m": _hold_offset("right_wrist", "right_shoulder", 2),
     }
 
     signal = np.column_stack(
@@ -409,6 +496,15 @@ def semantic_criteria(profile: str, metrics: Mapping[str, float]) -> list[Criter
                 "observable_arm_motion", metrics["mean_arm_speed_mps"], ">=", 0.04
             ),
             _criterion("keeps_facing_radar", metrics["body_yaw_span_deg"], "<=", 35.0),
+        ]
+    elif profile in POSE_PROFILES:
+        # Poses are judged on the transition-free hold window, so a held
+        # (near-still) clip must not be rejected for lacking motion.
+        c += [
+            _criterion("sufficient_hold_seconds", metrics["hold_seconds"], ">=", 1.5),
+            _criterion(
+                "steady_arms_during_hold", metrics["hold_arm_speed_mps"], "<=", 0.15
+            ),
         ]
     else:
         c.append(
@@ -554,6 +650,68 @@ def semantic_criteria(profile: str, metrics: Mapping[str, float]) -> list[Criter
                         0.008,
                     )
                 )
+    elif profile in POSE_PROFILES:
+        # Wrist geometry relative to the same-side shoulder, averaged over the
+        # hold. A straight horizontal SMPL arm reaches ~0.5 m from the
+        # shoulder; a hanging arm ends well below it.
+        extended, level, lowered, off_axis = 0.42, 0.22, -0.25, 0.28
+        lateral_left = metrics["hold_left_wrist_lateral_offset_m"]
+        lateral_right = metrics["hold_right_wrist_lateral_offset_m"]
+        height_left = metrics["hold_left_wrist_height_offset_m"]
+        height_right = metrics["hold_right_wrist_height_offset_m"]
+        forward_left = metrics["hold_left_wrist_forward_offset_m"]
+        forward_right = metrics["hold_right_wrist_forward_offset_m"]
+        if profile == "stand_still_pose":
+            c += [
+                _criterion("left_arm_lowered", height_left, "<=", lowered),
+                _criterion("right_arm_lowered", height_right, "<=", lowered),
+            ]
+        elif profile == "t_shape_pose":
+            c += [
+                _criterion("left_arm_extended_sideways", lateral_left, ">=", extended),
+                _criterion("right_arm_extended_sideways", lateral_right, ">=", extended),
+                _criterion(
+                    "arms_at_shoulder_height",
+                    max(abs(height_left), abs(height_right)),
+                    "<=",
+                    level,
+                ),
+                _criterion(
+                    "arms_sideways_not_forward",
+                    max(abs(forward_left), abs(forward_right)),
+                    "<=",
+                    off_axis,
+                ),
+            ]
+        elif profile == "left_arm_horizontal_pose":
+            c += [
+                _criterion("left_arm_extended_sideways", lateral_left, ">=", extended),
+                _criterion("left_arm_at_shoulder_height", abs(height_left), "<=", level),
+                _criterion("right_arm_lowered", height_right, "<=", lowered),
+            ]
+        elif profile == "right_arm_horizontal_pose":
+            c += [
+                _criterion("right_arm_extended_sideways", lateral_right, ">=", extended),
+                _criterion("right_arm_at_shoulder_height", abs(height_right), "<=", level),
+                _criterion("left_arm_lowered", height_left, "<=", lowered),
+            ]
+        else:  # both_arms_front_pose
+            c += [
+                _criterion("left_arm_extended_forward", forward_left, ">=", extended),
+                _criterion("right_arm_extended_forward", forward_right, ">=", extended),
+                _criterion(
+                    "arms_at_shoulder_height",
+                    max(abs(height_left), abs(height_right)),
+                    "<=",
+                    level,
+                ),
+                _criterion(
+                    "arms_forward_not_sideways",
+                    max(abs(lateral_left), abs(lateral_right)),
+                    "<=",
+                    off_axis,
+                ),
+            ]
     elif profile == "generic_stationary":
         c.append(
             _criterion("limb_observability", metrics["mean_arm_speed_mps"], ">=", 0.12)
@@ -608,6 +766,8 @@ def discover_motion_records(root: Path) -> list[MotionRecord]:
                 validation_profile = (
                     spec.validation_profile if spec else "generic_stationary"
                 )
+            hold_start = metadata.get("hold_start_frame")
+            hold_stop = metadata.get("hold_stop_frame")
             records.append(
                 MotionRecord(
                     motion_id=path.stem,
@@ -616,6 +776,8 @@ def discover_motion_records(root: Path) -> list[MotionRecord]:
                     amass_path=amass if amass.is_file() else None,
                     prompt=metadata.get("prompt"),
                     validation_profile=str(validation_profile),
+                    hold_start_frame=None if hold_start is None else int(hold_start),
+                    hold_stop_frame=None if hold_stop is None else int(hold_stop),
                 )
             )
         return records
@@ -650,11 +812,15 @@ def audit_record(
     require_amass: bool,
 ) -> tuple[dict, np.ndarray]:
     joints, contacts = _load_motion(record.npz_path)
+    hold_frames = None
+    if record.hold_start_frame is not None and record.hold_stop_frame is not None:
+        hold_frames = (record.hold_start_frame, record.hold_stop_frame)
     metrics, signal = motion_metrics(
         joints,
         foot_contacts=contacts,
         fps=fps,
         alias_speed_mps=alias_speed_mps,
+        hold_frames=hold_frames,
     )
     criteria = semantic_criteria(record.validation_profile, metrics)
     required = [criterion for criterion in criteria if criterion.required]
@@ -700,6 +866,14 @@ def audit_record(
         ),
         "posed_joints_sha256": _sha256_array(joints),
     }
+    if hold_frames is not None or record.validation_profile in POSE_PROFILES:
+        # Margin-trimmed window used by the criteria; mesh export reads this
+        # to slice the transition-free pose out of the AMASS parameters.
+        result["hold"] = {
+            "start_frame": int(metrics["hold_start_frame"]),
+            "stop_frame": int(metrics["hold_stop_frame"]),
+            "declared": hold_frames is not None,
+        }
     return result, signal
 
 
